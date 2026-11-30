@@ -214,6 +214,52 @@ func TestASyncThatForgetsManyFilesIsHeldBack(t *testing.T) {
 	}
 }
 
+// CasaOS#212: sync anyway met SnapRAID's own refusal of a disk whose files are all gone, and nothing in the dashboard went past it.
+func TestASyncPastAnEmptyDiskNeedsSnapRAIDsRefusalAndTheDiskTyped(t *testing.T) {
+	box := newSnapRAIDBox(t)
+	setUpSnapRAID(t)
+	box.outputs["diff"], box.codes["diff"] = strings.Replace(snapraidDiffOutput, "%d", "597", 1), 2
+
+	// no refusal yet: force_empty is not taken
+	if _, err := StartSnapRAID("sync", SnapRAIDOptions{ForceEmpty: true, Confirm: "d1"}); !errors.Is(err, ErrSnapRAIDEmptyConsent) {
+		t.Fatalf("taken before any refusal: %v", err)
+	}
+
+	box.outputs["sync"] = "Self test...\nLoading state from /x...\nScanning...\nWARNING! All the files previously present in disk\n'd1' at dir '/mnt/d1/' are now missing\nor have been rewritten!\nThis could occur when some disks are not mounted\nin the expected directory.\nIf you want to 'sync' anyway, use 'snapraid --force-empty sync'."
+	box.codes["sync"] = 1
+	result, err := runSnapRAIDNow("sync", SnapRAIDOptions{Force: true})
+	if err != nil || result.OK || strings.Join(result.Empty, ",") != "d1" || !strings.Contains(result.Message, "--force-empty") {
+		t.Fatalf("%+v %v", result, err)
+	}
+
+	for name, opts := range map[string]SnapRAIDOptions{
+		"nothing typed": {ForceEmpty: true},
+		"another disk":  {ForceEmpty: true, Confirm: "d2"},
+	} {
+		if _, err := StartSnapRAID("sync", opts); !errors.Is(err, ErrSnapRAIDEmptyConsent) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := StartSnapRAID("scrub", SnapRAIDOptions{ForceEmpty: true, Confirm: "d1"}); !errors.Is(err, ErrSnapRAIDEmptyConsent) {
+		t.Errorf("scrub took force_empty: %v", err)
+	}
+
+	box.outputs["sync"], box.codes["sync"] = "", 0
+	ran := len(box.ran)
+	result, err = runSnapRAIDNow("sync", SnapRAIDOptions{ForceEmpty: true, Confirm: "d1"})
+	if err != nil || !result.OK || len(result.Empty) != 0 {
+		t.Fatalf("%+v %v", result, err)
+	}
+	if got := strings.Join(box.ran[len(box.ran)-1], " "); len(box.ran) != ran+2 || !strings.HasSuffix(got, "--force-empty sync") {
+		t.Fatalf("ran %v", box.ran[ran:])
+	}
+
+	// once it went through, the next force_empty needs a new refusal
+	if _, err := StartSnapRAID("sync", SnapRAIDOptions{ForceEmpty: true, Confirm: "d1"}); !errors.Is(err, ErrSnapRAIDEmptyConsent) {
+		t.Fatalf("taken again: %v", err)
+	}
+}
+
 func TestASyncOfFewRemovalsGoesOn(t *testing.T) {
 	box := newSnapRAIDBox(t)
 	setUpSnapRAID(t)
@@ -499,6 +545,57 @@ func TestTheRealSnapRAIDProtectsAndRestores(t *testing.T) {
 	}
 	if result, err = runSnapRAIDNow("scrub", SnapRAIDOptions{Full: true}); err != nil || !result.OK {
 		t.Fatalf("scrub: %+v %v", result, err)
+	}
+}
+
+// The real snapraid's refusal of a disk whose files are all gone is recognised, and the sync past it goes through (CasaOS#212).
+func TestTheRealSnapRAIDRefusesAnEmptiedDiskUntilForceEmpty(t *testing.T) {
+	if _, err := exec.LookPath("snapraid"); err != nil || os.Geteuid() != 0 {
+		t.Skip("needs snapraid and root (to mount tmpfs)")
+	}
+	root := t.TempDir()
+	mount := func(name string) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("mount", "-t", "tmpfs", "-o", "size=40m", "tmpfs", dir).CombinedOutput(); err != nil {
+			t.Skipf("no tmpfs: %v %s", err, out)
+		}
+		t.Cleanup(func() { _ = exec.Command("umount", dir).Run() })
+		return dir
+	}
+	d1, d2, p1 := mount("d1"), mount("d2"), mount("p1")
+	dir := t.TempDir()
+	savedDir, savedNotify := snapraidDir, snapraidNotify
+	snapraidDir = func() string { return dir }
+	snapraidNotify = func(string, SnapRAIDResult) {}
+	t.Cleanup(func() { snapraidDir, snapraidNotify = savedDir, savedNotify })
+
+	for _, f := range []string{filepath.Join(d1, "a.txt"), filepath.Join(d1, "b.txt"), filepath.Join(d2, "c.txt")} {
+		if err := os.WriteFile(f, []byte(strings.Repeat(f, 2000)), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := SetSnapRAID([]string{d1, d2}, []string{p1}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := runSnapRAIDNow("sync", SnapRAIDOptions{}); err != nil || !result.OK {
+		t.Fatalf("first sync: %+v %v", result, err)
+	}
+	for _, f := range []string{"a.txt", "b.txt"} {
+		if err := os.Remove(filepath.Join(d1, f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	result, err := runSnapRAIDNow("sync", SnapRAIDOptions{Force: true})
+	if err != nil || result.OK || strings.Join(result.Empty, ",") != "d1" {
+		t.Fatalf("the refusal was not recognised: %+v %v", result, err)
+	}
+	result, err = runSnapRAIDNow("sync", SnapRAIDOptions{ForceEmpty: true, Confirm: "d1"})
+	if err != nil || !result.OK {
+		t.Fatalf("force empty: %+v %v", result, err)
 	}
 }
 

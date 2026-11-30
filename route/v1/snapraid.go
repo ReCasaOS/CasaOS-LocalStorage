@@ -43,7 +43,8 @@ func snapraidAnswer(ctx echo.Context, err error) error {
 	case errors.Is(err, service.ErrSnapRAIDBusy), errors.Is(err, service.ErrNoSnapRAID), errors.Is(err, service.ErrSnapRAIDNotMounted):
 		status = http.StatusConflict
 	case errors.Is(err, service.ErrSnapRAIDParity), errors.Is(err, service.ErrSnapRAIDData), errors.Is(err, service.ErrSnapRAIDSameDisk),
-		errors.Is(err, service.ErrSnapRAIDParitySize), errors.Is(err, service.ErrSnapRAIDAction), errors.Is(err, service.ErrSnapRAIDConsent), errors.Is(err, service.ErrSnapRAIDNoDisk):
+		errors.Is(err, service.ErrSnapRAIDParitySize), errors.Is(err, service.ErrSnapRAIDAction), errors.Is(err, service.ErrSnapRAIDConsent), errors.Is(err, service.ErrSnapRAIDNoDisk),
+		errors.Is(err, service.ErrSnapRAIDEmptyConsent):
 		status = http.StatusBadRequest
 	}
 	return ctx.JSON(status, model.Result{Success: common_err.SERVICE_ERROR, Message: err.Error(), Data: err.Error()})
@@ -93,13 +94,15 @@ func DeleteSnapRAID(ctx echo.Context) error {
 
 // PostSnapRAIDAction starts diff, sync, scrub or fix and answers at once (202); GetSnapRAID follows it. Options in the body:
 // sync {"force": true} goes on although many files were removed; scrub {"full": true} reads all of the array; fix {"disk": "d1", "confirm": "d1"} (or
-// {"confirm": "all"}) puts files back as they were at the last sync, which it first needs to be told twice.
+// {"confirm": "all"}) puts files back as they were at the last sync, which it first needs to be told twice. sync {"force_empty": true, "confirm": "d1"} goes past
+// SnapRAID's refusal of a disk that lost all its files, once it refused, with the disks it named typed again.
 func PostSnapRAIDAction(ctx echo.Context) error {
 	var request struct {
-		Force   bool   `json:"force"`
-		Full    bool   `json:"full"`
-		Disk    string `json:"disk"`
-		Confirm string `json:"confirm"`
+		Force      bool   `json:"force"`
+		ForceEmpty bool   `json:"force_empty"`
+		Full       bool   `json:"full"`
+		Disk       string `json:"disk"`
+		Confirm    string `json:"confirm"`
 	}
 	// no body at all is fine: a sync needs none
 	if ctx.Request().ContentLength != 0 {
@@ -107,7 +110,7 @@ func PostSnapRAIDAction(ctx echo.Context) error {
 			return ctx.JSON(http.StatusBadRequest, model.Result{Success: common_err.INVALID_PARAMS, Message: err.Error(), Data: err.Error()})
 		}
 	}
-	job, err := service.StartSnapRAID(strings.ToLower(ctx.Param("action")), service.SnapRAIDOptions{Force: request.Force, Full: request.Full, Disk: request.Disk, Confirm: request.Confirm})
+	job, err := service.StartSnapRAID(strings.ToLower(ctx.Param("action")), service.SnapRAIDOptions{Force: request.Force, ForceEmpty: request.ForceEmpty, Full: request.Full, Disk: request.Disk, Confirm: request.Confirm})
 	if err != nil {
 		return snapraidAnswer(ctx, err)
 	}

@@ -26,6 +26,9 @@ import (
 type SnapRAIDOptions struct {
 	// Force: sync although more files than MaxRemoved were removed.
 	Force bool
+	// ForceEmpty: sync with --force-empty, past SnapRAID's refusal of a data disk whose files are all gone. Only after that refusal, with the disks it named typed
+	// again in Confirm: never the nightly sync.
+	ForceEmpty bool
 	// Full: scrub all of the array, not the slice of it that is the oldest.
 	Full bool
 	// Disk and Confirm: fix this data disk only (empty for all of them); Confirm repeats it ("all" for all of them), because fix puts files back as they were at the
@@ -42,6 +45,10 @@ var (
 	snapraidCount    = regexp.MustCompile(`^\s*(\d+) (equal|added|removed|updated|moved|copied|restored)$`)
 	snapraidNoise    = regexp.MustCompile(`^(Saving state|Verif|Self test|Loading state|Using |Initializing|Resizing|Selecting|Scanning|Scanned|Comparing|Searching|WARNING! (Physical offsets|UUID is unsupported))|\|`)
 )
+
+// snapraid sync refuses a data disk whose files are all gone ("WARNING! All the files previously present in disk 'd1' at dir '/mnt/d1/' are now missing or
+// have been rewritten!", on one line or several) until told --force-empty, which it then names.
+var snapraidEmptyDisk = regexp.MustCompile(`'([^']+)' at dir '`)
 
 // snapraid scrub exits with 1 when nothing was synced yet, and says the array is empty: there is nothing to read back, which is no problem.
 var snapraidEmpty = regexp.MustCompile(`(?mi)^the array (appears to be|is) empty`)
@@ -112,6 +119,12 @@ func snapraidReady(action string, opts SnapRAIDOptions) (SnapRAIDConfig, error) 
 		return SnapRAIDConfig{}, ErrSnapRAIDNotSet
 	}
 	cfg := f.Config
+	if opts.ForceEmpty {
+		empty := f.Last["sync"].Empty
+		if action != "sync" || len(empty) == 0 || strings.ReplaceAll(opts.Confirm, " ", "") != strings.Join(empty, ",") {
+			return SnapRAIDConfig{}, ErrSnapRAIDEmptyConsent
+		}
+	}
 	if action == "fix" {
 		known := opts.Disk == ""
 		for _, d := range cfg.Data {
@@ -203,10 +216,13 @@ func runSnapRAIDNow(action string, opts SnapRAIDOptions) (SnapRAIDResult, error)
 
 // snapraidRun is one run of snapraid: the exit code, the end of what it said without the noise, and the counts of a diff if it gave them.
 type snapraidRun struct {
-	code int
-	tail []string
-	diff *SnapRAIDDiff
-	err  error
+	code  int
+	tail  []string
+	diff  *SnapRAIDDiff
+	empty []string // disks it named as 'd1' at dir '…': the ones refused for their files all gone, when it also told of --force-empty
+	// toldForceEmpty: it said to use --force-empty, which it says only in that refusal
+	toldForceEmpty bool
+	err            error
 }
 
 func execSnapRAID(ctx context.Context, args ...string) snapraidRun {
@@ -246,6 +262,10 @@ func execSnapRAID(ctx context.Context, args ...string) snapraidRun {
 			}
 			return
 		}
+		if m := snapraidEmptyDisk.FindStringSubmatch(line); m != nil {
+			r.empty = append(r.empty, m[1])
+		}
+		r.toldForceEmpty = r.toldForceEmpty || strings.Contains(line, "--force-empty")
 		if line == "" || snapraidNoise.MatchString(line) || strings.HasPrefix(line, "add ") || strings.HasPrefix(line, "remove ") || strings.HasPrefix(line, "update ") {
 			return
 		}
@@ -297,13 +317,20 @@ func runSnapRAID(ctx context.Context, action string, opts SnapRAIDOptions, cfg S
 			break
 		}
 		result.Diff = d.diff
-		if d.diff.Removed > cfg.MaxRemoved && !opts.Force {
+		if d.diff.Removed > cfg.MaxRemoved && !opts.Force && !opts.ForceEmpty {
 			result.Blocked = true
-			result.Message = fmt.Sprintf("%d files were removed since the last sync, more than the %d allowed: nothing was synced, so the parity still holds them. Look at what happened, then sync anyway.", d.diff.Removed, cfg.MaxRemoved)
+			result.Message = fmt.Sprintf("%d files were removed since the last sync, more than the %d allowed: nothing was synced, so the parity was left as it was. Look at what happened, then sync anyway.", d.diff.Removed, cfg.MaxRemoved)
 			break
 		}
-		if r := execSnapRAID(ctx, "sync"); r.err != nil || r.code != 0 {
+		args := []string{"sync"}
+		if opts.ForceEmpty {
+			args = []string{"--force-empty", "sync"}
+		}
+		if r := execSnapRAID(ctx, args...); r.err != nil || r.code != 0 {
 			result.Message = r.failure(ctx)
+			if r.toldForceEmpty {
+				result.Empty = r.empty
+			}
 			break
 		}
 		result.OK = true
