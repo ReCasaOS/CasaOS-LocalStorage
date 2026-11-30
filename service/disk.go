@@ -139,7 +139,11 @@ func (d *diskService) SmartCTL(path string) model.SmartctlA {
 		// logger.Error("failed to unmarshal json", zap.Error(err), zap.String("json", string(buf)))
 	}
 	if !reflect.DeepEqual(m, model.SmartctlA{}) {
-		if err := Cache.Add(key, m, time.Hour*24); err != nil {
+		keep := time.Hour * 24
+		if m.SmartHealth() == model.SmartHealthUnavailable { // a disk asleep, or one that did not answer: asked again sooner
+			keep = time.Minute * 10
+		}
+		if err := Cache.Add(key, m, keep); err != nil {
 			// logger.Error("failed to add cache", zap.Error(err), zap.String("key", key))
 		}
 	}
