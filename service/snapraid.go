@@ -33,6 +33,8 @@ var (
 	ErrSnapRAIDAction     = errors.New("no such action: diff, sync, scrub or fix")
 	ErrSnapRAIDConsent    = errors.New("fix puts files back as they were at the last sync: say which disk it is, typed again in confirm (or all)")
 	ErrSnapRAIDNoDisk     = errors.New("no such data disk")
+	// ErrSnapRAIDEmptyConsent: a sync past SnapRAID's own refusal of a disk that lost all its files needs that refusal first, and the disks typed again.
+	ErrSnapRAIDEmptyConsent = errors.New("a sync of a disk that lost all its files comes after SnapRAID refused it: type the disks it named again in confirm")
 	// ErrStorageInSnapRAID is the answer to formatting or removing a storage SnapRAID holds.
 	ErrStorageInSnapRAID = errors.New("this storage is part of SnapRAID: remove the protection first")
 )
@@ -77,6 +79,8 @@ type SnapRAIDResult struct {
 	// Message is why it did not go well, in snapraid's own words or ours.
 	Message string        `json:"message,omitempty"`
 	Diff    *SnapRAIDDiff `json:"diff,omitempty"`
+	// Empty: the data disks SnapRAID refused to sync because every file it knew on them is gone (a sync with ForceEmpty goes past it).
+	Empty []string `json:"empty,omitempty"`
 }
 
 // SnapRAIDJob is the action at work.
