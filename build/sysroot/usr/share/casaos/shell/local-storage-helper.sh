@@ -48,7 +48,7 @@ AddPartition() {
 
   parted -s $1 mklabel gpt
 
-  parted -s $1 mkpart primary ext4 0 100%
+  parted -s -a optimal $1 mkpart primary ext4 1MiB 100% # 1 MiB start, aligned (CasaOS#211)
   P=`lsblk -r $1 | sort | grep part | head -n 1 | awk '{print $1}'`
   mkfs.ext4 -m 1 -F /dev/${P}
 
