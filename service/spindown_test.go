@@ -12,13 +12,14 @@ import (
 	"github.com/ReCasaOS/CasaOS-Common/utils/logger"
 )
 
-// spindownBox is a box with three disks: sda a hard disk with two partitions (and both an ata- and a wwn- name), sdb an SSD, sdc a hard disk with none,
-// and sdd a hard disk without a by-id name. hdparm is a fake that keeps what it was asked.
+// spindownBox is a box with these disks: sda a hard disk with two partitions (and both an ata- and a wwn- name), sdb an SSD, sdc a hard disk with none,
+// sdd a hard disk with only an lvm-pv name, sde a card reader that says it rotates. hdparm is a fake that keeps what it was asked and the power of each
+// disk; like the kernel, it counts its own commands on the whole disk.
 type spindownBox struct {
 	stats  map[string][2]uint64 // device: reads, writes
 	ran    []string
 	fail   bool
-	state  string
+	power  map[string]string // device: what hdparm -C says
 	busy   bool
 	hdparm bool
 }
@@ -28,7 +29,7 @@ func newSpindownBox(t *testing.T) *spindownBox {
 	logger.LogInitConsoleOnly()
 	root := t.TempDir()
 	sys, byID, etc, db := filepath.Join(root, "sys"), filepath.Join(root, "by-id"), filepath.Join(root, "etc"), filepath.Join(root, "db")
-	for dev, rotational := range map[string]string{"sda": "1", "sdb": "0", "sdc": "1", "sdd": "1"} {
+	for dev, rotational := range map[string]string{"sda": "1", "sdb": "0", "sdc": "1", "sdd": "1", "sde": "1"} {
 		write(t, filepath.Join(sys, "block", dev, "queue", "rotational"), rotational)
 		write(t, filepath.Join(sys, "block", dev, "device", "model"), "MODEL "+dev)
 		write(t, filepath.Join(sys, "block", dev, "size"), "7814037168")
@@ -39,18 +40,19 @@ func newSpindownBox(t *testing.T) *spindownBox {
 		write(t, filepath.Join(root, "dev", p), "")
 	}
 	write(t, filepath.Join(sys, "block", "loop0", "queue", "rotational"), "1")
+	write(t, filepath.Join(sys, "block", "sde", "removable"), "1")
 	if err := os.MkdirAll(byID, 0o755); err != nil {
 		t.Fatal(err)
 	}
 	for name, dev := range map[string]string{
 		"wwn-0x5000c500a3d1d419": "sda", "ata-WDC_WD40EFZZ_A": "sda", "ata-WDC_WD40EFZZ_A-part1": "sda1",
-		"ata-Samsung_SSD_850": "sdb", "ata-WDC_WD40EFZZ_C": "sdc",
+		"ata-Samsung_SSD_850": "sdb", "ata-WDC_WD40EFZZ_C": "sdc", "usb-Generic_Card_Reader": "sde", "lvm-pv-uuid-abc": "sdd",
 	} {
 		if err := os.Symlink(filepath.Join(root, "dev", dev), filepath.Join(byID, name)); err != nil {
 			t.Fatal(err)
 		}
 	}
-	box := &spindownBox{stats: map[string][2]uint64{"sda": {10, 10}, "sda1": {5, 5}, "sda2": {1, 1}, "sdb": {9, 9}, "sdc": {3, 3}}, state: "active/idle", hdparm: true}
+	box := &spindownBox{stats: map[string][2]uint64{"sda": {10, 10}, "sda1": {5, 5}, "sda2": {1, 1}, "sdb": {9, 9}, "sdc": {3, 3}}, power: map[string]string{}, hdparm: true}
 	savedDir, savedSys, savedByID, savedEtc, savedStats, savedHas, savedHDParm, savedBusy, savedInstall := spindownDir, spindownSys, spindownByID, spindownEtc, spindownDiskstats, hasHDParm, spindownHDParm, spindownBusy, raidInstall
 	spindownDir = func() string { return db }
 	spindownSys, spindownByID, spindownEtc = sys, byID, etc
@@ -64,12 +66,20 @@ func newSpindownBox(t *testing.T) *spindownBox {
 	hasHDParm = func() bool { return box.hdparm }
 	spindownHDParm = func(args ...string) (string, error) {
 		box.ran = append(box.ran, strings.Join(args, " "))
+		dev := filepath.Base(args[1])
+		s := box.stats[dev]
+		box.stats[dev] = [2]uint64{s[0], s[1] + 1}
 		if args[0] == "-C" {
-			return "\n" + args[1] + ":\n drive state is:  " + box.state + "\n", nil
+			state := box.power[dev]
+			if state == "" {
+				state = "active/idle"
+			}
+			return "\n" + args[1] + ":\n drive state is:  " + state + "\n", nil
 		}
 		if box.fail {
 			return "SG_IO: bad/missing sense data", errors.New("exit status 1")
 		}
+		box.power[dev] = "standby"
 		return "", nil
 	}
 	spindownBusy = func() bool { return box.busy }
@@ -136,6 +146,10 @@ func TestADiskThatDidNothingForItsTimeIsPutToSleepOnce(t *testing.T) {
 	RunSpindown(start.Add(40 * time.Minute))
 	if len(box.sleeps()) != 2 {
 		t.Fatalf("put to sleep again while asleep: %v", box.ran)
+	}
+	// sdc is counted whole: our own -y and -C moved its counters, which is not taken for a wake
+	if state := SpindownStatus(); state.Disks[1].WokeAt != nil {
+		t.Fatalf("sdc taken for woken by our own commands: %+v", state.Disks[1])
 	}
 
 	// something reads sda1: it is awake, and sleeps again 15 minutes after it stops
@@ -230,12 +244,11 @@ func TestADiskThatRefusesToSleepIsTriedAgainAfterAnotherWait(t *testing.T) {
 
 func TestTheStateIsAskedOfEachDisk(t *testing.T) {
 	box := newSpindownBox(t)
-	box.state = "standby"
+	box.power["sda"] = "standby"
 	state := SpindownStatus()
 	if !state.HDParm || state.Disks[0].State != "standby" || state.Config.Minutes != 60 || state.Config.Enabled {
 		t.Fatalf("%+v", state)
 	}
-	box.state = "active/idle"
 	if got := SpindownStatus().Disks[1].State; got != "active" {
 		t.Fatalf("%s", got)
 	}
@@ -252,6 +265,7 @@ func TestWhatIsSetIsChecked(t *testing.T) {
 		"too short":      {Enabled: true, Minutes: 5},
 		"disk too short": {Enabled: true, Minutes: 60, Disks: map[string]int{"ata-X": 1}},
 		"bad name":       {Enabled: true, Minutes: 60, Disks: map[string]int{"../x": 30}},
+		"dot dot":        {Enabled: true, Minutes: 60, Disks: map[string]int{"..": 30}},
 	} {
 		if _, err := SetSpindown(cfg); err == nil {
 			t.Errorf("%s: taken", name)
@@ -284,6 +298,52 @@ func TestOtherToolsThatPutDisksToSleepAreTold(t *testing.T) {
 	write(t, filepath.Join(spindownEtc, "hdparm.conf"), "#spindown_time = 24\n/dev/sda {\n  spindown_time = 120\n}\n")
 	if got := strings.Join(SpindownStatus().Conflicts, ","); got != "hd-idle,hdparm.conf" {
 		t.Fatalf("%s", got)
+	}
+}
+
+// A disk woken by something that moves none of its counters (a SMART read without -n standby) is put to sleep again after its time.
+func TestADiskWokenWithoutAnyReadIsPutToSleepAgain(t *testing.T) {
+	box := newSpindownBox(t)
+	if _, err := SetSpindown(SpindownConfig{Enabled: true, Minutes: 15, Disks: map[string]int{"ata-WDC_WD40EFZZ_C": 0}}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	RunSpindown(start)
+	RunSpindown(start.Add(15 * time.Minute))
+	// still asleep after another wait: only asked, not sent again
+	RunSpindown(start.Add(30 * time.Minute))
+	if len(box.sleeps()) != 1 {
+		t.Fatalf("%v", box.ran)
+	}
+	box.power["sda"] = "active/idle"
+	RunSpindown(start.Add(45 * time.Minute))
+	if len(box.sleeps()) != 2 {
+		t.Fatalf("not put to sleep again: %v", box.ran)
+	}
+}
+
+// An md member or LVM volume on the whole disk works on its own node, whatever old partitions it shows: it is counted whole.
+func TestADiskHeldWholeIsCountedWhole(t *testing.T) {
+	box := newSpindownBox(t)
+	write(t, filepath.Join(spindownSys, "block", "sda", "holders", "md0", "x"), "")
+	if _, err := SetSpindown(SpindownConfig{Enabled: true, Minutes: 15, Disks: map[string]int{"ata-WDC_WD40EFZZ_C": 0}}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 11, 30, 10, 0, 0, 0, time.UTC)
+	RunSpindown(start)
+	box.stats["sda"] = [2]uint64{500, 900} // the array reads and writes sda itself
+	RunSpindown(start.Add(15 * time.Minute))
+	if len(box.sleeps()) != 0 {
+		t.Fatalf("a working array member was put to sleep: %v", box.ran)
+	}
+}
+
+func TestAFileEditedByHandKeepsNoTimeTheDashboardRefuses(t *testing.T) {
+	newSpindownBox(t)
+	write(t, spindownPath(), `{"enabled": true, "minutes": 1, "disks": {"ata-WDC_WD40EFZZ_A": 2, "ata-WDC_WD40EFZZ_C": 0}}`)
+	cfg := loadSpindown()
+	if cfg.Minutes != 60 || len(cfg.Disks) != 1 || cfg.Disks["ata-WDC_WD40EFZZ_C"] != 0 {
+		t.Fatalf("%+v", cfg)
 	}
 }
 

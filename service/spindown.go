@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -28,7 +29,7 @@ import (
 var (
 	ErrNoHDParm        = errors.New("hdparm is not installed and could not be installed (sudo apt install hdparm)")
 	ErrSpindownMinutes = errors.New("the time before a disk sleeps is one of 15, 30, 60, 120 or 180 minutes (0 for a disk that never sleeps)")
-	ErrSpindownDisk    = errors.New("no such disk")
+	ErrSpindownDisk    = errors.New("a disk is named by its name under /dev/disk/by-id, at most 64 of them")
 )
 
 // SpindownChoices are the times a disk may wait before it sleeps, in minutes: none under a quarter of an hour, which would wear a disk with spin-ups.
@@ -86,7 +87,10 @@ var (
 	spindownDiskstats = func() (string, error) { b, err := os.ReadFile("/proc/diskstats"); return string(b), err }
 	hasHDParm         = func() bool { _, err := exec.LookPath("hdparm"); return err == nil }
 	spindownHDParm    = func(args ...string) (string, error) {
-		out, err := exec.Command("hdparm", args...).CombinedOutput()
+		// a dying disk or a stuck USB bridge can hold hdparm for ever, and it runs under spindownMu
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		out, err := exec.CommandContext(ctx, "hdparm", args...).CombinedOutput()
 		return string(out), err
 	}
 	// spindownBusy: SnapRAID reads every disk while it works; no disk is put to sleep under it.
@@ -96,7 +100,7 @@ var (
 var (
 	spindownMu      sync.Mutex // the file and the tracks
 	spindownTracks  = map[string]*spindownTrack{}
-	spindownIDChars = regexp.MustCompile(`^[A-Za-z0-9._:+-]{1,200}$`)
+	spindownIDChars = regexp.MustCompile(`^[^/\x00-\x1f]{1,200}$`)
 )
 
 func spindownPath() string { return filepath.Join(spindownDir(), "spindown.json") }
@@ -105,6 +109,15 @@ func loadSpindown() SpindownConfig {
 	cfg := SpindownConfig{Minutes: 60}
 	if data, err := os.ReadFile(spindownPath()); err == nil {
 		_ = json.Unmarshal(data, &cfg)
+	}
+	// a file edited by hand keeps no time the dashboard would refuse
+	if !spindownChoice(cfg.Minutes) {
+		cfg.Minutes = 60
+	}
+	for id, m := range cfg.Disks {
+		if m != 0 && !spindownChoice(m) {
+			delete(cfg.Disks, id)
+		}
 	}
 	return cfg
 }
@@ -151,7 +164,8 @@ func spindownDisks() []SpindownDisk {
 		return names[i] < names[j]
 	})
 	for _, name := range names {
-		if strings.Contains(name, "-part") {
+		// lvm-pv-uuid- and the like name what is on the disk, and change when it is made again
+		if strings.Contains(name, "-part") || !(strings.HasPrefix(name, "ata-") || strings.HasPrefix(name, "scsi-") || strings.HasPrefix(name, "usb-") || strings.HasPrefix(name, "wwn-")) {
 			continue
 		}
 		target, err := filepath.EvalSymlinks(filepath.Join(spindownByID, name))
@@ -167,17 +181,22 @@ func spindownDisks() []SpindownDisk {
 	var disks []SpindownDisk
 	for _, b := range block {
 		dev := b.Name()
-		if !strings.HasPrefix(dev, "sd") || readSys(filepath.Join(spindownSys, "block", dev, "queue"), "rotational") != "1" || ids[dev] == "" {
+		// card readers and USB sticks say they rotate too: what the kernel calls removable is left out
+		if !strings.HasPrefix(dev, "sd") || readSys(filepath.Join(spindownSys, "block", dev, "queue"), "rotational") != "1" || ids[dev] == "" ||
+			readSys(filepath.Join(spindownSys, "block", dev), "removable") == "1" {
 			continue
 		}
 		d := SpindownDisk{ID: ids[dev], Device: dev, Model: readSys(filepath.Join(spindownSys, "block", dev, "device"), "model"), State: "unknown"}
 		if sectors, err := strconv.ParseUint(readSys(filepath.Join(spindownSys, "block", dev), "size"), 10, 64); err == nil {
 			d.Size = sectors * 512
 		}
-		parts, _ := os.ReadDir(filepath.Join(spindownSys, "block", dev))
-		for _, p := range parts {
-			if strings.HasPrefix(p.Name(), dev) {
-				d.partitions = append(d.partitions, p.Name())
+		// a disk held whole (an md member or an LVM volume on the disk itself) works on its own node, whatever old partitions it shows: it is counted whole
+		if holders, _ := os.ReadDir(filepath.Join(spindownSys, "block", dev, "holders")); len(holders) == 0 {
+			parts, _ := os.ReadDir(filepath.Join(spindownSys, "block", dev))
+			for _, p := range parts {
+				if strings.HasPrefix(p.Name(), dev) {
+					d.partitions = append(d.partitions, p.Name())
+				}
 			}
 		}
 		disks = append(disks, d)
@@ -203,7 +222,8 @@ func spindownCounts(text string) map[string]uint64 {
 	return counts
 }
 
-// activity is what a disk's partitions did; a disk with no partition (a whole-disk filesystem) has only its own counters.
+// activity is what a disk's partitions did; a disk counted whole (no partition, or held whole) has only its own counters, which our own hdparm calls may move:
+// spindownRecount takes them again after each.
 func (d SpindownDisk) activity(counts map[string]uint64) uint64 {
 	if len(d.partitions) == 0 {
 		return counts[d.Device]
@@ -257,10 +277,22 @@ func RunSpindown(now time.Time) {
 			t.last = now
 			continue
 		}
-		if minutes <= 0 || t.asleep || now.Sub(t.last) < time.Duration(minutes)*time.Minute {
+		if minutes <= 0 || now.Sub(t.last) < time.Duration(minutes)*time.Minute {
 			continue
 		}
-		if out, err := spindownHDParm("-y", "/dev/"+d.Device); err != nil {
+		// asleep as far as the counters know: something that moves none of them (a SMART read without -n standby) may have woken it
+		if t.asleep {
+			state := spindownPowerState(d.Device)
+			spindownRecount(d, t)
+			if state != "active" {
+				t.last = now
+				continue
+			}
+			t.asleep, t.wokeAt = false, now
+		}
+		out, err := spindownHDParm("-y", "/dev/"+d.Device)
+		spindownRecount(d, t)
+		if err != nil {
 			t.err = strings.TrimSpace(out)
 			if t.err == "" {
 				t.err = err.Error()
@@ -269,8 +301,18 @@ func RunSpindown(now time.Time) {
 			logger.Error("error when putting a disk to sleep", zap.String("disk", d.ID), zap.String("output", t.err))
 			continue
 		}
-		t.asleep, t.sleptAt, t.err = true, now, ""
+		t.asleep, t.sleptAt, t.last, t.err = true, now, now, ""
 		logger.Info("disk put to sleep", zap.String("disk", d.ID), zap.Int("minutes", minutes))
+	}
+}
+
+// spindownRecount takes the counters of a disk counted whole again, after one of our own hdparm calls that may have moved them.
+func spindownRecount(d SpindownDisk, t *spindownTrack) {
+	if len(d.partitions) > 0 || t == nil {
+		return
+	}
+	if text, err := spindownDiskstats(); err == nil {
+		t.count = d.activity(spindownCounts(text))
 	}
 }
 
@@ -320,10 +362,12 @@ func SpindownStatus() SpindownState {
 	state := SpindownState{Config: cfg, Choices: SpindownChoices, HDParm: hasHDParm(), Conflicts: spindownConflicts(), Disks: []SpindownDisk{}}
 	for _, d := range spindownDisks() {
 		d.Minutes, d.Own = cfg.minutesOf(d.ID)
+		t := spindownTracks[d.ID]
 		if state.HDParm {
 			d.State = spindownPowerState(d.Device)
+			spindownRecount(d, t)
 		}
-		if t := spindownTracks[d.ID]; t != nil {
+		if t != nil {
 			if !t.sleptAt.IsZero() {
 				at := t.sleptAt
 				d.SleptAt = &at
@@ -348,7 +392,7 @@ func SetSpindown(cfg SpindownConfig) (SpindownState, error) {
 		return SpindownState{}, ErrSpindownDisk
 	}
 	for id, m := range cfg.Disks {
-		if !spindownIDChars.MatchString(id) {
+		if !spindownIDChars.MatchString(id) || id == "." || id == ".." {
 			return SpindownState{}, fmt.Errorf("%w: %q", ErrSpindownDisk, id)
 		}
 		if m != 0 && !spindownChoice(m) {
