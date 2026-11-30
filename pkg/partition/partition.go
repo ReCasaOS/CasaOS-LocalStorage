@@ -68,8 +68,8 @@ func ProbePartition(device string) error {
 
 // rootDevice - root device, e.g. /dev/sda
 func AddPartition(rootDevice string) ([]Partition, error) {
-	// add partition
-	if _, err := command.ExecuteCommand("parted", "-s", rootDevice, "mkpart", "primary", "0", "100%"); err != nil {
+	// start at 1 MiB, aligned for the device: a start of 0 lands on sector 34, misaligned on 4K and SSD drives (CasaOS#211)
+	if _, err := command.ExecuteCommand("parted", "-s", "-a", "optimal", rootDevice, "mkpart", "primary", "1MiB", "100%"); err != nil {
 		return nil, err
 	}
 
