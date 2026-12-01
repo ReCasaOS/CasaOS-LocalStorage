@@ -1,6 +1,8 @@
 package service
 
 import (
+	"sync"
+
 	"github.com/ReCasaOS/CasaOS-Common/external"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/codegen/message_bus"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/pkg/config"
@@ -26,11 +28,6 @@ type Services interface {
 }
 
 func NewService(db *gorm.DB) Services {
-	gatewayManagement, err := external.NewManagementService(config.CommonInfo.RuntimePath)
-	if err != nil {
-		panic(err)
-	}
-
 	notifySystem := external.NewNotifyService(config.CommonInfo.RuntimePath)
 	sharesService := external.NewShareService(config.CommonInfo.RuntimePath)
 
@@ -38,7 +35,6 @@ func NewService(db *gorm.DB) Services {
 		usb:          NewUSBService(),
 		disk:         NewDiskService(db),
 		localStorage: v2.NewLocalStorageService(db, wrapper.NewMountInfo()),
-		gateway:      gatewayManagement,
 		notify:       NewNotifyService(),
 		notifySystem: notifySystem,
 		shares:       sharesService,
@@ -49,6 +45,7 @@ type store struct {
 	usb          USBService
 	disk         DiskService
 	localStorage *v2.LocalStorageService
+	gatewayOnce  sync.Once
 	gateway      external.ManagementService
 	notify       NotifyServer
 	notifySystem external.NotifyService
@@ -59,7 +56,17 @@ func (c *store) NotifySystem() external.NotifyService {
 	return c.notifySystem
 }
 
+// Gateway waits for the gateway on its first call, not when the services are
+// built: `-init` mounts the disks before Docker starts and must not need a
+// gateway that may come up later in the boot (CasaOS#226).
 func (c *store) Gateway() external.ManagementService {
+	c.gatewayOnce.Do(func() {
+		gateway, err := external.NewManagementService(config.CommonInfo.RuntimePath)
+		if err != nil {
+			panic(err)
+		}
+		c.gateway = gateway
+	})
 	return c.gateway
 }
 
