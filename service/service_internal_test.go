@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/ReCasaOS/CasaOS-Common/external"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/codegen/message_bus"
@@ -45,5 +46,21 @@ func TestMessageBusSendsTheInternalSecret(t *testing.T) {
 
 	if authorization := <-received; !external.IsInternalRequest("127.0.0.1", authorization, runtimePath) {
 		t.Fatalf("the bus got Authorization %q, not the internal secret", authorization)
+	}
+}
+
+// `-init` runs before Docker and may run before the gateway has written its
+// address: building the services must neither wait for it nor panic (CasaOS#226).
+func TestNewServiceDoesNotNeedTheGateway(t *testing.T) {
+	previous := config.CommonInfo.RuntimePath
+	config.CommonInfo.RuntimePath = t.TempDir() // no management.url in it
+	defer func() { config.CommonInfo.RuntimePath = previous }()
+
+	started := time.Now()
+	if NewService(nil) == nil {
+		t.Fatal("no services")
+	}
+	if waited := time.Since(started); waited > 2*time.Second {
+		t.Fatalf("building the services waited %s for the gateway", waited)
 	}
 }
