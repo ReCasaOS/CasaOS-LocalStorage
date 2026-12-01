@@ -17,6 +17,10 @@ fi
 
 systemctl daemon-reload
 
+# A restore that failed with the release this one replaces must not hold Docker
+# back until the next start of the box: Docker has been running beside it.
+systemctl reset-failed casaos-local-storage-first.service 2>/dev/null || true
+
 # enable service (without starting)
 echo "Enabling service..."
 systemctl enable --force --no-ask-password "${APP_NAME}.service"

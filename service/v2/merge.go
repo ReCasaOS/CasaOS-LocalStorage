@@ -406,7 +406,12 @@ func unmountedMergesWithTheirDisks(merges []model2.Merge, fstypes map[string]str
 	var unmounted []string
 merges:
 	for _, merge := range merges {
-		if fstypes[merge.MountPoint] == merge.FSType {
+		// the API takes "mergerfs" as a type too, the kernel says "fuse.mergerfs"
+		if mounted := fstypes[merge.MountPoint]; mounted == merge.FSType || mounted == "fuse.mergerfs" || mounted == "mergerfs" {
+			continue
+		}
+		// a merge left with nothing to merge can never be mounted: not a failed restore
+		if len(merge.SourceVolumes) == 0 && (merge.SourceBasePath == nil || *merge.SourceBasePath == "") {
 			continue
 		}
 		for _, volume := range merge.SourceVolumes {

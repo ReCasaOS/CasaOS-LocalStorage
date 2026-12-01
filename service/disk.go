@@ -594,19 +594,28 @@ func (d *diskService) CheckSerialDiskMount() []string {
 				logger.Info("mount point already exists, using new mount point", zap.String("path", blkChild.Path), zap.String("mount point", mountPoint))
 			}
 
-			if output, err := d.MountDisk(blkChild.Path, mountPoint); err != nil {
-				logger.Error(output, zap.Error(err), zap.String("path", blkChild.Path), zap.String("volume", mountPoint))
-				failed = append(failed, blkChild.Path+" on "+mountPoint+": "+err.Error())
+			output, mountErr := d.MountDisk(blkChild.Path, mountPoint)
+			if mountErr != nil {
+				logger.Error(output, zap.Error(mountErr), zap.String("path", blkChild.Path), zap.String("volume", mountPoint))
 			}
 
 			// obtain the actual mount path (just in case)
 			partitions, err := partition.GetPartitions(blkChild.Path)
 			if err != nil {
 				logger.Error("error when getting partitions by path", zap.Error(err), zap.String("path", blkChild.Path))
+				if mountErr != nil {
+					failed = append(failed, blkChild.Path+" on "+mountPoint+": "+mountErr.Error())
+				}
 				continue
 			}
 
+			wanted := mountPoint
 			mountPoint = actualMountPoint(partitions, func() string { return d.GetDiskInfo(blkChild.Path).MountPoint })
+			// a storage that something else mounted first (fstab, the USB automount)
+			// is refused here and is there all the same: only one mounted nowhere counts
+			if mountErr != nil && mountPoint == "" {
+				failed = append(failed, blkChild.Path+" on "+wanted+": "+mountErr.Error())
+			}
 
 			if mountPoint != m {
 				v := model2.Volume{
