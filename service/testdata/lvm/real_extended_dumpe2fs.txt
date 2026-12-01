@@ -1,0 +1,57 @@
+Filesystem volume name:   <none>
+Last mounted on:          /media/rcslvm1
+Filesystem UUID:          f0f8e5a3-935c-4293-aa0a-394d061e669e
+Filesystem magic number:  0xEF53
+Filesystem revision #:    1 (dynamic)
+Filesystem features:      has_journal ext_attr resize_inode dir_index filetype needs_recovery extent 64bit flex_bg sparse_super large_file huge_file dir_nlink extra_isize metadata_csum
+Filesystem flags:         signed_directory_hash 
+Default mount options:    user_xattr acl
+Filesystem state:         clean
+Errors behavior:          Continue
+Filesystem OS type:       Linux
+Inode count:              204800
+Block count:              815104
+Reserved block count:     34647
+Overhead clusters:        58087
+Free blocks:              757003
+Free inodes:              204789
+First block:              1
+Block size:               1024
+Fragment size:            1024
+Group descriptor size:    64
+Reserved GDT blocks:      251
+Blocks per group:         8192
+Fragments per group:      8192
+Inodes per group:         2048
+Inode blocks per group:   512
+Flex block group size:    16
+Filesystem created:       Tue Dec  1 19:07:40 2026
+Last mount time:          Tue Dec  1 19:07:40 2026
+Last write time:          Tue Dec  1 19:07:40 2026
+Mount count:              1
+Maximum mount count:      -1
+Last checked:             Tue Dec  1 19:07:40 2026
+Check interval:           0 (<none>)
+Lifetime writes:          282 kB
+Reserved blocks uid:      0 (user root)
+Reserved blocks gid:      0 (group root)
+First inode:              11
+Inode size:	          256
+Required extra isize:     32
+Desired extra isize:      32
+Journal inode:            8
+Default directory hash:   half_md4
+Directory Hash Seed:      54d39567-1dde-4047-a668-03dd77ecb534
+Journal backup:           inode blocks
+Checksum type:            crc32c
+Checksum:                 0x522a3acc
+Journal features:         journal_64bit journal_checksum_v3
+Total journal size:       4096k
+Total journal blocks:     4096
+Max transaction length:   4096
+Fast commit length:       0
+Journal sequence:         0x00000003
+Journal start:            0
+Journal checksum type:    crc32c
+Journal checksum:         0x6cd97486
+

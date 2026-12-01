@@ -1,0 +1,12 @@
+  {
+      "report": [
+          {
+              "lv": [
+                  {"lv_name":"data", "vg_name":"rcslvm1", "lv_dm_path":"/dev/mapper/rcslvm1-data", "lv_size":"209715200", "lv_attr":"-wi-ao----", "lv_layout":"linear", "lv_role":"public"}
+              ]
+          }
+      ]
+      ,
+      "log": [
+      ]
+  }
