@@ -11,11 +11,30 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-func noLSBLK(t *testing.T) {
+// noLSBLK takes the box's own lsblk away from the handlers, and counts how often the kept tree is dropped.
+func noLSBLK(t *testing.T) *int {
 	t.Helper()
-	saved := lvmLSBLK
+	forgotten := 0
+	lsblk, forget := lvmLSBLK, lvmForgetLSBLK
 	lvmLSBLK = func() []model1.LSBLKModel { return nil }
-	t.Cleanup(func() { lvmLSBLK = saved })
+	lvmForgetLSBLK = func() { forgotten++ }
+	t.Cleanup(func() { lvmLSBLK, lvmForgetLSBLK = lsblk, forget })
+	return &forgotten
+}
+
+func lvmExtend(t *testing.T, body string) (int, map[string]interface{}) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/v1/disks/lvm/extend", strings.NewReader(body))
+	req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+	if err := PostLVMExtend(echo.New().NewContext(req, rec)); err != nil {
+		t.Fatal(err)
+	}
+	var answer map[string]interface{}
+	if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil {
+		t.Fatalf("%s: %v", rec.Body.String(), err)
+	}
+	return rec.Code, answer
 }
 
 // Where the tests run there is no volume group to read (no LVM, or no right to read it): the answer is a quiet 200 with an empty list, not an error.
@@ -28,19 +47,36 @@ func TestGetLVMWithoutLVM(t *testing.T) {
 	}
 }
 
-// A path that is no logical volume is never extended, whatever it looks like.
-func TestPostLVMExtendOfWhatIsNoVolume(t *testing.T) {
+// What does not name a device is 400, whatever it looks like, and nothing is read for it.
+func TestPostLVMExtendOfWhatIsNoDevice(t *testing.T) {
 	noLSBLK(t)
-	for _, body := range []string{`{"path": "/dev/null"}`, `{"path": "--help"}`, `{}`, `{"path": 3}`} {
-		rec := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPost, "/v1/disks/lvm/extend", strings.NewReader(body))
-		req.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
-		if err := PostLVMExtend(echo.New().NewContext(req, rec)); err != nil {
-			t.Fatal(err)
+	for _, body := range []string{`{"path": "--help"}`, `{"path": "."}`, `{"path": "/mnt/nfs/x"}`, `{}`, `{"path": 3}`} {
+		if code, answer := lvmExtend(t, body); code != http.StatusBadRequest {
+			t.Errorf("%s: %d %v", body, code, answer)
 		}
-		var answer map[string]interface{}
-		if err := json.Unmarshal(rec.Body.Bytes(), &answer); err != nil || rec.Code < 400 {
-			t.Errorf("%s: %d %s", body, rec.Code, rec.Body.String())
-		}
+	}
+}
+
+// A device that is being formatted, removed or changed is not extended meanwhile: 409, with the word the dashboard knows.
+func TestPostLVMExtendOfABusyDevice(t *testing.T) {
+	forgotten := noLSBLK(t)
+	diskMap["/dev/mapper/vg-data"] = "busying"
+	t.Cleanup(func() { delete(diskMap, "/dev/mapper/vg-data") })
+	code, answer := lvmExtend(t, `{"path": "/dev/mapper/vg-data"}`)
+	if code != http.StatusConflict || answer["data"] != "busy" {
+		t.Errorf("%d %v", code, answer)
+	}
+	// the mark of the other operation stays, and nothing was done that makes the kept lsblk tree old
+	if _, ok := diskMap["/dev/mapper/vg-data"]; !ok || *forgotten != 0 {
+		t.Errorf("mark gone or tree dropped (%d)", *forgotten)
+	}
+}
+
+// An extension leaves no mark behind, and drops the kept lsblk tree.
+func TestPostLVMExtendCleansUp(t *testing.T) {
+	forgotten := noLSBLK(t)
+	lvmExtend(t, `{"path": "/dev/does-not-exist"}`)
+	if _, ok := diskMap["/dev/does-not-exist"]; ok || *forgotten != 1 {
+		t.Errorf("mark left or tree kept (%d)", *forgotten)
 	}
 }

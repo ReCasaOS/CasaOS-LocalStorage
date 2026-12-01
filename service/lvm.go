@@ -21,18 +21,16 @@ import (
 // reads the groups and the volumes (vgs, lvs, in JSON), says how much a mounted volume would gain, and extends it: lvextend, then resize2fs, as two steps of
 // its own. Nothing here creates, removes or shrinks anything.
 
-const (
-	lvmReadTimeout   = 10 * time.Second
-	lvmExtendTimeout = 60 * time.Second
-)
+const lvmReadTimeout = 10 * time.Second
 
 // Why a volume is not extended, as the dashboard is told.
 const (
 	LVMNothingToUse  = "nothing_to_use"  // no room in the group, and the filesystem already fills the volume
-	LVMNotPlain      = "not_plain"       // thin, cached, mirrored, a snapshot or the origin of one
-	LVMGroupNotReady = "group_not_ready" // the group is partial, exported or read-only
+	LVMNotPlain      = "not_plain"       // striped, thin, cached, mirrored, a snapshot or the origin of one
+	LVMGroupNotReady = "group_not_ready" // the group is partial, exported, read-only or shared
 	LVMNotMounted    = "not_mounted"
 	LVMFilesystem    = "filesystem" // not ext2, ext3 or ext4
+	LVMUnreadable    = "unreadable" // an ext filesystem whose size on the volume could not be read
 	LVMBusy          = "busy"       // an extension is running
 )
 
@@ -51,7 +49,7 @@ func (r LVMRefusal) Unwrap() error { return ErrLVMRefused }
 
 // LVMVolume is a logical volume and the room its group has for it.
 type LVMVolume struct {
-	// Path is the device as lsblk names it (/dev/mapper/<group>-<volume>).
+	// Path is the device as lsblk names it when it lists it, which is how a storage names its volume; as lvs names it otherwise.
 	Path  string `json:"path"`
 	Name  string `json:"name"`
 	Group string `json:"group"`
@@ -63,6 +61,9 @@ type LVMVolume struct {
 	Extendable bool   `json:"extendable"`
 	// Refusal says why not, when Extendable is false.
 	Refusal string `json:"refusal,omitempty"`
+
+	// device is the volume as lvs names it (lv_dm_path): what is run is named from it, never from a request.
+	device string
 }
 
 // LVMState is what GET /v1/disks/lvm answers. Reason is tools_missing or failed when Available is false.
@@ -84,6 +85,9 @@ var lvmHas = func() bool {
 
 // lvmExec runs a command without a shell, in English, and answers its output. A var for the tests.
 var lvmExec = zfsExec
+
+// lvmResolve follows the links of a device's name, a var for the tests.
+var lvmResolve = filepath.EvalSymlinks
 
 // lvmExtending lets one extension run at a time on the box.
 var lvmExtending sync.Mutex
@@ -117,13 +121,13 @@ type lvmReport struct {
 	} `json:"report"`
 }
 
-// LVMOverview is the logical volumes of the box, each with the room it could take. blk is the lsblk tree, which says where a volume is mounted and what
-// filesystem it holds.
-func LVMOverview(blk []model.LSBLKModel) LVMState {
+// LVMOverview is the logical volumes of the box, each with the room it could take. lsblk reads the tree of block devices, which says where a volume is
+// mounted and what filesystem it holds; a box without LVM does not read it.
+func LVMOverview(lsblk func() []model.LSBLKModel) LVMState {
 	if !lvmHas() {
 		return LVMState{Reason: "tools_missing", Volumes: []LVMVolume{}}
 	}
-	volumes, err := lvmVolumes(blk)
+	volumes, err := lvmVolumes(lsblk())
 	if err != nil {
 		return LVMState{Reason: "failed", Volumes: []LVMVolume{}}
 	}
@@ -155,22 +159,29 @@ func lvmVolumes(blk []model.LSBLKModel) ([]LVMVolume, error) {
 	for _, report := range groups.Report {
 		for _, vg := range report.VG {
 			free, _ := strconv.ParseUint(vg.Free, 10, 64)
-			// vg_attr: writeable, resizeable, exported, partial, ... ("wz--n-")
+			// vg_attr: writeable, resizeable, exported, partial, allocation policy, clustered or shared ("wz--n-")
 			a := vg.Attr
-			byName[vg.Name] = group{free: free, ready: len(a) >= 4 && a[0] == 'w' && a[1] == 'z' && a[2] == '-' && a[3] == '-'}
+			byName[vg.Name] = group{free: free, ready: len(a) >= 6 && a[0] == 'w' && a[1] == 'z' && a[2] == '-' && a[3] == '-' && a[5] == '-'}
 		}
 	}
 
 	volumes := []LVMVolume{}
 	for _, report := range lvs.Report {
 		for _, lv := range report.LV {
+			if lv.Path == "" {
+				continue
+			}
 			size, _ := strconv.ParseUint(lv.Size, 10, 64)
 			g := byName[lv.Group]
-			v := LVMVolume{Path: lv.Path, Name: lv.Name, Group: lv.Group, Size: size, GroupFree: g.free, Room: g.free}
+			v := LVMVolume{Path: lv.Path, Name: lv.Name, Group: lv.Group, Size: size, GroupFree: g.free, Room: g.free, device: lv.Path}
 			node := lvmNode(blk, lv.Path)
+			if node != nil {
+				v.Path = node.Path
+			}
 			switch {
-			// an allow-list: whatever LVM calls a kind of volume this does not know is not touched
-			case (lv.Layout != "linear" && lv.Layout != "striped") || lv.Role != "public":
+			// an allow-list: whatever LVM calls a kind of volume this does not know is not touched. A striped volume is left out too: it takes room
+			// on every disk of its stripes at once, so what the group has left is not what it would gain
+			case lv.Layout != "linear" || lv.Role != "public":
 				v.Refusal = LVMNotPlain
 			case !g.ready:
 				v.Refusal = LVMGroupNotReady
@@ -179,10 +190,15 @@ func lvmVolumes(blk []model.LSBLKModel) ([]LVMVolume, error) {
 			case node.FsType != "ext2" && node.FsType != "ext3" && node.FsType != "ext4":
 				v.Refusal = LVMFilesystem
 			default:
-				if covered := ext4Covers(lv.Path); covered > 0 && covered < size {
+				covered, err := ext4Covers(lv.Path)
+				switch {
+				// not read: whether an extension stopped halfway is not known, and saying "nothing to use" would hide it
+				case err != nil:
+					v.Refusal = LVMUnreadable
+				case covered < size:
 					v.Room += size - covered
 				}
-				if v.Room == 0 {
+				if v.Refusal == "" && v.Room == 0 {
 					v.Refusal = LVMNothingToUse
 				}
 			}
@@ -211,19 +227,23 @@ func sameDevice(a, b string) bool {
 	if a == b {
 		return true
 	}
-	ra, errA := filepath.EvalSymlinks(a)
-	rb, errB := filepath.EvalSymlinks(b)
+	ra, errA := lvmResolve(a)
+	rb, errB := lvmResolve(b)
 	return errA == nil && errB == nil && ra == rb
 }
 
-// ext4Covers is how many bytes of its device an ext2/3/4 filesystem covers, 0 when it cannot be read. lsblk's fssize is no measure of it: it leaves out the
-// inode tables and the journal, and is always under the size of the device.
-func ext4Covers(path string) uint64 {
+// ext4Covers is how many bytes of its device an ext2/3/4 filesystem covers. lsblk's fssize is no measure of it: it leaves out the inode tables and the
+// journal, and is always under the size of the device.
+func ext4Covers(path string) (uint64, error) {
 	out, err := lvmRun(lvmReadTimeout, "dumpe2fs", "-h", path)
 	if err != nil {
-		return 0
+		return 0, err
 	}
-	return parseDumpe2fsCovers(string(out))
+	covered := parseDumpe2fsCovers(string(out))
+	if covered == 0 {
+		return 0, errors.New("dumpe2fs: no block count")
+	}
+	return covered, nil
 }
 
 func parseDumpe2fsCovers(text string) uint64 {
@@ -242,6 +262,10 @@ func parseDumpe2fsCovers(text string) uint64 {
 // volumes again itself: path only picks one of them, and what is run is named from that reading. An extension that stopped after lvextend is finished by
 // asking again: nothing is left to allocate, and resize2fs runs.
 func ExtendLVMVolume(path string, lsblk func() []model.LSBLKModel) (LVMVolume, error) {
+	// nothing is looked up, not even a link followed, for what does not name a device
+	if !strings.HasPrefix(path, "/dev/") {
+		return LVMVolume{}, ErrLVMNoVolume
+	}
 	if !lvmExtending.TryLock() {
 		return LVMVolume{}, LVMRefusal(LVMBusy)
 	}
@@ -256,7 +280,7 @@ func ExtendLVMVolume(path string, lsblk func() []model.LSBLKModel) (LVMVolume, e
 			return LVMVolume{}, err
 		}
 		for _, v := range volumes {
-			if path != "" && sameDevice(v.Path, path) {
+			if sameDevice(v.device, path) || sameDevice(v.Path, path) {
 				return v, nil
 			}
 		}
@@ -270,13 +294,14 @@ func ExtendLVMVolume(path string, lsblk func() []model.LSBLKModel) (LVMVolume, e
 	if !v.Extendable {
 		return v, LVMRefusal(v.Refusal)
 	}
+	// neither has a time-out, as the RAID commands have none: lvextend killed while the device is suspended would leave it so, and growing a large
+	// filesystem takes minutes
 	if v.GroupFree > 0 {
-		if _, err := lvmRun(lvmExtendTimeout, "lvextend", "-l", "+100%FREE", v.Group+"/"+v.Name); err != nil {
+		if _, err := lvmRun(0, "lvextend", "-l", "+100%FREE", v.Group+"/"+v.Name); err != nil {
 			return v, fmt.Errorf("extending %s/%s: %w", v.Group, v.Name, err)
 		}
 	}
-	// no time-out: growing a large filesystem takes minutes, and stopping it halfway serves nobody
-	if _, err := lvmRun(0, "resize2fs", v.Path); err != nil {
+	if _, err := lvmRun(0, "resize2fs", v.device); err != nil {
 		return v, fmt.Errorf("the volume %s/%s is extended, but its filesystem could not be grown: %w", v.Group, v.Name, err)
 	}
 	if after, err := find(); err == nil {
