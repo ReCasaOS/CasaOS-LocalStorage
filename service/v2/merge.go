@@ -377,6 +377,48 @@ func (s *LocalStorageService) AreAllMergesMounted() bool {
 	return true
 }
 
+// UnmountedMergesWithTheirDisks lists the merges that are not mounted although
+// every disk they are made of is: nothing but a failed restore explains those.
+// A merge with a disk that is not mounted is left out, the disk may be gone.
+func (s *LocalStorageService) UnmountedMergesWithTheirDisks() []string {
+	s._mergeMu.Lock()
+	defer s._mergeMu.Unlock()
+
+	merges, err := s.GetMergeAllFromDB(nil)
+	if err != nil {
+		return []string{"the list of merges could not be read: " + err.Error()}
+	}
+	mounts, err := s.GetMounts(codegen.GetMountsParams{})
+	if err != nil {
+		return []string{"the list of mounts could not be read: " + err.Error()}
+	}
+	fstypes := make(map[string]string, len(mounts))
+	for _, mount := range mounts {
+		if mount.Fstype != nil {
+			fstypes[mount.MountPoint] = *mount.Fstype
+		}
+	}
+	return unmountedMergesWithTheirDisks(merges, fstypes)
+}
+
+// fstypes: the filesystem type of each mount point of the box
+func unmountedMergesWithTheirDisks(merges []model2.Merge, fstypes map[string]string) []string {
+	var unmounted []string
+merges:
+	for _, merge := range merges {
+		if fstypes[merge.MountPoint] == merge.FSType {
+			continue
+		}
+		for _, volume := range merge.SourceVolumes {
+			if _, mounted := fstypes[volume.MountPoint]; !mounted {
+				continue merges
+			}
+		}
+		unmounted = append(unmounted, "the merge on "+merge.MountPoint)
+	}
+	return unmounted
+}
+
 // WaitForMerges keeps invoking restore until allMounted reports success or
 // attempts is exhausted, sleeping interval between attempts. It returns true
 // when every merge is mounted.
