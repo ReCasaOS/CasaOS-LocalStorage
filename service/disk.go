@@ -37,7 +37,7 @@ type DiskService interface {
 	EnsureDefaultMergePoint() bool
 	AddPartition(path string) error
 	DeletePartition(path string) error
-	CheckSerialDiskMount()
+	CheckSerialDiskMount() []string
 	FormatDisk(path string) error
 	GetDiskInfo(path string) model.LSBLKModel
 	GetFilesystemLabel(path string) string
@@ -531,14 +531,18 @@ func (d *diskService) GetPersistentTypeByUUID(uuid string) string {
 	return PersistentTypeNone
 }
 
-func (d *diskService) CheckSerialDiskMount() {
+// CheckSerialDiskMount mounts the storages of the box again and returns the
+// ones that are there and could not be mounted. A storage whose disk is not
+// in the box is not one of them: it may have been taken out for good.
+func (d *diskService) CheckSerialDiskMount() []string {
 	logger.Info("Checking serial disk mount...")
+	var failed []string
 
 	// check mount point
 	dbList, err := d.GetSerialAllFromDB()
 	if err != nil {
 		logger.Error("error when getting all volumes from db", zap.Error(err))
-		return
+		return []string{"the list of storages could not be read: " + err.Error()}
 	}
 
 	list := d.LSBLK(true)
@@ -590,18 +594,28 @@ func (d *diskService) CheckSerialDiskMount() {
 				logger.Info("mount point already exists, using new mount point", zap.String("path", blkChild.Path), zap.String("mount point", mountPoint))
 			}
 
-			if output, err := d.MountDisk(blkChild.Path, mountPoint); err != nil {
-				logger.Error(output, zap.Error(err), zap.String("path", blkChild.Path), zap.String("volume", mountPoint))
+			output, mountErr := d.MountDisk(blkChild.Path, mountPoint)
+			if mountErr != nil {
+				logger.Error(output, zap.Error(mountErr), zap.String("path", blkChild.Path), zap.String("volume", mountPoint))
 			}
 
 			// obtain the actual mount path (just in case)
 			partitions, err := partition.GetPartitions(blkChild.Path)
 			if err != nil {
 				logger.Error("error when getting partitions by path", zap.Error(err), zap.String("path", blkChild.Path))
+				if mountErr != nil {
+					failed = append(failed, blkChild.Path+" on "+mountPoint+": "+mountErr.Error())
+				}
 				continue
 			}
 
+			wanted := mountPoint
 			mountPoint = actualMountPoint(partitions, func() string { return d.GetDiskInfo(blkChild.Path).MountPoint })
+			// a storage that something else mounted first (fstab, the USB automount)
+			// is refused here and is there all the same: only one mounted nowhere counts
+			if mountErr != nil && mountPoint == "" {
+				failed = append(failed, blkChild.Path+" on "+wanted+": "+mountErr.Error())
+			}
 
 			if mountPoint != m {
 				v := model2.Volume{
@@ -614,6 +628,7 @@ func (d *diskService) CheckSerialDiskMount() {
 			}
 		}
 	}
+	return failed
 }
 
 // actualMountPoint is where the first partition of a device is mounted. A device that holds its filesystem itself (a RAID array has no partition table) has no partition at

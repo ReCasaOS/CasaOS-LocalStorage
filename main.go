@@ -77,7 +77,9 @@ func init() {
 	service.MyService = service.NewService(sqliteDB)
 	service.Cache = cache.Init()
 	if initFlag != nil && *initFlag {
-		service.MyService.Disk().CheckSerialDiskMount()
+		// what is listed here keeps Docker from starting (the drop-in of
+		// docker.service): an app started without its disk writes beside it
+		notRestored := service.MyService.Disk().CheckSerialDiskMount()
 		// mount the merges before docker.service starts, so that containers
 		// with restart policies see a ready /DATA on their first start
 		if strings.ToLower(config.ServerInfo.EnableMergerFS) == "true" && merge.IsMergerFSInstalled() {
@@ -90,7 +92,12 @@ func init() {
 				logger.Info("all merges are mounted, containers can start safely")
 			} else {
 				logger.Error("not all merges are mounted yet, docker may start before /DATA is ready")
+				notRestored = append(notRestored, service.MyService.LocalStorage().UnmountedMergesWithTheirDisks()...)
 			}
+		}
+		if len(notRestored) > 0 {
+			logger.Error("the storage is not all back: Docker is not started", zap.Strings("not restored", notRestored))
+			os.Exit(1)
 		}
 		os.Exit(0)
 		return
