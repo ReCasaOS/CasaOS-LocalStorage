@@ -75,8 +75,8 @@ func TestPostLVMExtendOfABusyDevice(t *testing.T) {
 // An extension leaves no mark behind, and drops the kept lsblk tree.
 func TestPostLVMExtendCleansUp(t *testing.T) {
 	forgotten := noLSBLK(t)
-	lvmExtend(t, `{"path": "/dev/does-not-exist"}`)
-	if _, ok := diskMap["/dev/does-not-exist"]; ok || *forgotten != 1 {
+	lvmExtend(t, `{"path": "/mnt/x"}`) // refused before the box reads anything, so the test does not depend on the LVM of where it runs
+	if _, ok := diskMap["/mnt/x"]; ok || *forgotten != 1 {
 		t.Errorf("mark left or tree kept (%d)", *forgotten)
 	}
 }
