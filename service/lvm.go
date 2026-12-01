@@ -127,14 +127,16 @@ func LVMOverview(lsblk func() []model.LSBLKModel) LVMState {
 	if !lvmHas() {
 		return LVMState{Reason: "tools_missing", Volumes: []LVMVolume{}}
 	}
-	volumes, err := lvmVolumes(lsblk())
+	volumes, err := lvmVolumes(lsblk)
 	if err != nil {
 		return LVMState{Reason: "failed", Volumes: []LVMVolume{}}
 	}
 	return LVMState{Available: true, Volumes: volumes}
 }
 
-func lvmVolumes(blk []model.LSBLKModel) ([]LVMVolume, error) {
+// lvmVolumes reads the groups and the volumes, and the lsblk tree only when there is a volume: lvm2 is installed on many boxes that have no volume
+// group, and they do not pay for a second lsblk (with the health of every disk) each time the storage manager opens.
+func lvmVolumes(lsblk func() []model.LSBLKModel) ([]LVMVolume, error) {
 	var groups, lvs lvmReport
 	out, err := lvmRun(lvmReadTimeout, "vgs", "--reportformat", "json", "--units", "b", "--nosuffix", "-o", "vg_name,vg_free,vg_attr")
 	if err == nil {
@@ -166,6 +168,13 @@ func lvmVolumes(blk []model.LSBLKModel) ([]LVMVolume, error) {
 	}
 
 	volumes := []LVMVolume{}
+	var blk []model.LSBLKModel
+	for _, report := range lvs.Report {
+		if len(report.LV) > 0 {
+			blk = lsblk()
+			break
+		}
+	}
 	for _, report := range lvs.Report {
 		for _, lv := range report.LV {
 			if lv.Path == "" {
@@ -275,7 +284,7 @@ func ExtendLVMVolume(path string, lsblk func() []model.LSBLKModel) (LVMVolume, e
 		if !lvmHas() {
 			return LVMVolume{}, ErrLVMNoVolume
 		}
-		volumes, err := lvmVolumes(lsblk())
+		volumes, err := lvmVolumes(lsblk)
 		if err != nil {
 			return LVMVolume{}, err
 		}

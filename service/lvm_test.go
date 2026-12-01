@@ -193,6 +193,16 @@ func TestLVMNamesTheVolumeAsLSBLKDoes(t *testing.T) {
 	}
 }
 
+// lvm2 installed and no volume group, as captured on a real box (Ubuntu 22.04 on a software RAID): an empty list, and lsblk is not read.
+func TestLVMWithTheToolsAndNoGroup(t *testing.T) {
+	lvmFake(t, map[string][]byte{"vgs": lvmFixture(t, "real_none_vgs.json"), "lvs": lvmFixture(t, "real_none_lvs.json")}, "")
+	read := false
+	got := LVMOverview(func() []model.LSBLKModel { read = true; return nil })
+	if !got.Available || got.Volumes == nil || len(got.Volumes) != 0 || read {
+		t.Errorf("%+v, lsblk read: %v", got, read)
+	}
+}
+
 func TestLVMKeepsQuietWithoutTheToolsOrWhenTheyFail(t *testing.T) {
 	lvmFake(t, nil, "vgs")
 	if got := LVMOverview(lvmMounted("ext4")); got.Available || got.Reason != "failed" || got.Volumes == nil {
