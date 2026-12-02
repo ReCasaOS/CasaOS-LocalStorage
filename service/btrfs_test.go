@@ -19,7 +19,7 @@ func healthyReading(t *testing.T) (btrfsFS, btrfsReading) {
 
 func ours() *btrfsMirror {
 	return &btrfsMirror{UUID: testUUID, Profile: "raid1", Baseline: map[int]int64{1: 0, 2: 0},
-		Devices: map[int]btrfsDeviceInfo{1: {Disk: "sdb", Model: "WDC", Serial: "W1"}, 2: {Disk: "sdc", Model: "ST", Serial: "S2"}}}
+		Devices: map[int]btrfsDeviceInfo{1: {Disk: "sdb", Model: "WDC", Serial: "W1", Size: 4000787030016}, 2: {Disk: "sdc", Model: "ST", Serial: "S2", Size: 4000787030016}}}
 }
 
 func TestAHealthyMirrorIsOK(t *testing.T) {

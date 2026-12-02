@@ -2,8 +2,8 @@ package service
 
 import (
 	"os"
-	"sort"
 	"path/filepath"
+	"sort"
 	"testing"
 
 	"gotest.tools/v3/assert"
@@ -71,8 +71,10 @@ func TestTheErrorsOfAMissingDeviceAreReadByItsDevid(t *testing.T) {
 	for _, v := range btrfsVersions {
 		fs := parseBtrfsShow(btrfsOut(t, v, "show-degraded.txt"))[0]
 		errs := parseBtrfsStats(btrfsOut(t, v, "stats-degraded.txt"), fs.Devices)
-		_, ok := errs[2]; assert.Assert(t, ok, v)
-		_, ok = errs[1]; assert.Assert(t, ok, v)
+		_, ok := errs[2]
+		assert.Assert(t, ok, v)
+		_, ok = errs[1]
+		assert.Assert(t, ok, v)
 	}
 }
 

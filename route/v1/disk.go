@@ -242,11 +242,11 @@ func raidAnswer(ctx echo.Context, err error) error {
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrRAIDDiskNotFree), errors.Is(err, service.ErrRAIDDiskTooSmall), errors.Is(err, service.ErrRAIDNotFaulty),
 		errors.Is(err, service.ErrRAIDLevel), errors.Is(err, service.ErrRAIDTooFewDisks), errors.Is(err, service.ErrRAIDSameDisk), errors.Is(err, service.ErrRAIDConsent),
-		errors.Is(err, service.ErrRAIDNotMirror), errors.Is(err, service.ErrRAIDNotMember), errors.Is(err, service.ErrRAIDFilesystem), errors.Is(err, service.ErrRAIDEngine):
+		errors.Is(err, service.ErrRAIDNotMirror), errors.Is(err, service.ErrRAIDNotMember), errors.Is(err, service.ErrRAIDFilesystem), errors.Is(err, service.ErrRAIDEngine), errors.Is(err, service.ErrRAIDNoSuchDisk):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrRAIDWhole), errors.Is(err, service.ErrRAIDNotRunning), errors.Is(err, service.ErrNoMDADM), errors.Is(err, service.ErrRAIDNotSettled),
 		errors.Is(err, service.ErrRAIDSystem), errors.Is(err, service.ErrRAIDPooled), errors.Is(err, service.ErrRAIDLayered), errors.Is(err, service.ErrRAIDInUse),
-		errors.Is(err, service.ErrNoBtrfsProgs):
+		errors.Is(err, service.ErrNoBtrfsProgs), errors.Is(err, service.ErrRAIDNotManaged):
 		status = http.StatusConflict
 	}
 	return ctx.JSON(status, model.Result{Success: common_err.SERVICE_ERROR, Message: err.Error(), Data: err.Error()})
@@ -277,6 +277,14 @@ func PostRAIDDisk(ctx echo.Context) error {
 	disk, err := service.RAIDCandidate(service.MyService.Disk().LSBLK(false), request.Path, array.ComponentSize)
 	if err != nil {
 		return raidAnswer(ctx, err)
+	}
+	if array.Engine == "btrfs" {
+		if err := service.AddBtrfsDisk(array, disk); err != nil {
+			logger.Error("error when adding a disk to a Btrfs mirror", zap.Error(err), zap.String("mirror", array.Name), zap.String("disk", disk.Path))
+			return raidAnswer(ctx, err)
+		}
+		array, _ = service.RAIDArrayNamed("/sys", array.Name)
+		return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: array})
 	}
 	if err := service.AddRAIDDisk(array, disk); err != nil {
 		logger.Error("error when adding a disk to a RAID array", zap.Error(err), zap.String("array", array.Path), zap.String("disk", disk.Path))
@@ -318,6 +326,9 @@ func PostRAIDLevel(ctx echo.Context) error {
 	if err != nil {
 		return raidAnswer(ctx, err)
 	}
+	if array.Engine == "btrfs" {
+		return raidAnswer(ctx, service.ErrRAIDLevel)
+	}
 	var change error
 	if array.Level == "raid1" && array.Disks == 3 {
 		disk, member, err := service.RAIDFreeableDisk(service.MyService.Disk().LSBLK(false), array, request.Path)
@@ -346,6 +357,10 @@ func PostRAIDFilesystem(ctx echo.Context) error {
 	array, err := service.RAIDArrayNamed("/sys", ctx.Param("name"))
 	if err != nil {
 		return raidAnswer(ctx, err)
+	}
+	// a Btrfs mirror takes the room of a disk added by itself
+	if array.Engine == "btrfs" {
+		return raidAnswer(ctx, service.ErrRAIDFilesystem)
 	}
 	if _, ok := diskMap[array.Path]; ok {
 		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
@@ -467,7 +482,11 @@ func DeleteRAIDDisk(ctx echo.Context) error {
 	if err != nil {
 		return raidAnswer(ctx, err)
 	}
-	if err := service.RemoveRAIDDisk(array, ctx.Param("member")); err != nil {
+	remove := service.RemoveRAIDDisk
+	if array.Engine == "btrfs" {
+		remove = service.RemoveBtrfsDisk
+	}
+	if err := remove(array, ctx.Param("member")); err != nil {
 		logger.Error("error when taking a disk out of a RAID array", zap.Error(err), zap.String("array", array.Path), zap.String("member", ctx.Param("member")))
 		return raidAnswer(ctx, err)
 	}
@@ -520,6 +539,9 @@ func DeleteRAIDArray(ctx echo.Context) error {
 	defer delete(diskMap, array.Path)
 	defer service.MyService.Disk().RemoveLSBLKCache()
 
+	if array.Engine == "btrfs" {
+		return deleteBtrfsMirror(ctx, array)
+	}
 	blk := service.MyService.Disk().GetDiskInfo(array.Path)
 	if err := service.RAIDDeletable(blk, raidTakenMounts()); err != nil {
 		return raidAnswer(ctx, err)
