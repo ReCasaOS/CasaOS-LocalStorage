@@ -174,10 +174,15 @@ func ReplaceBtrfsDisk(array RAIDArray, devid int, disk model.LSBLKModel) error {
 // followBtrfsReplace waits for the replace of devid to end. Once it is finished, what was written with one copy gets its second one (a balance that converts
 // only those chunks, in the background) and the new disk's errors start from its counters of now.
 func followBtrfsReplace(uuid, mount string, devid int) {
+	// btrfs replace start goes on in the background: its status may say "Never started" for a moment
+	notYet := 10
 	for {
 		out, _ := btrfsOutput("btrfs", "replace", "status", "-1", mount)
 		p := parseReplaceStatus(out)
-		if p.Running {
+		if p.Running || (p.Status == "" && notYet > 0) {
+			if !p.Running {
+				notYet--
+			}
 			btrfsPollWait()
 			continue
 		}

@@ -7,8 +7,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
-	"github.com/ReCasaOS/CasaOS-LocalStorage/pkg/utils/command"
 )
 
 // Btrfs mirrors as RAID arrays: what GET /v1/disks/raid lists beside the md arrays. Reading only: the six commands below ask the kernel, they write nothing.
@@ -23,9 +21,10 @@ type btrfsReading struct {
 
 // Seams for the tests.
 var (
-	// btrfsOutput runs a btrfs command and answers what it printed.
+	// btrfsOutput runs a btrfs command and answers what it printed, also when it exits non-zero: btrfs balance status exits 1 while a balance runs.
+	// (command.ExecuteCommand drops the output of a command that fails.)
 	btrfsOutput = func(name string, args ...string) (string, error) {
-		out, err := command.ExecuteCommand(name, args...)
+		out, err := exec.Command(name, args...).Output()
 		return string(out), err
 	}
 	hasBtrfs = func() bool { _, err := exec.LookPath("btrfs"); return err == nil }

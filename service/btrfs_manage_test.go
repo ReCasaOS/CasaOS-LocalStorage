@@ -183,3 +183,21 @@ func TestAnArrayThatIsNotMountedIsNotChecked(t *testing.T) {
 	r.Mount = ""
 	assert.ErrorIs(t, StartRAIDCheck(btrfsArray(fs, r, ours())), ErrRAIDNotRunning)
 }
+
+func TestAReplaceNotStartedYetIsWaitedFor(t *testing.T) {
+	ran := manageFake(t, nil)
+	answers := []string{"Never started", "Never started", btrfsOut(t, "6.14", "replace-running.txt"), btrfsOut(t, "6.14", "replace-done.txt")}
+	saved := btrfsOutput
+	btrfsOutput = func(name string, args ...string) (string, error) {
+		if len(args) > 1 && args[0] == "replace" && args[1] == "status" {
+			out := answers[0]
+			if len(answers) > 1 {
+				answers = answers[1:]
+			}
+			return out, nil
+		}
+		return saved(name, args...)
+	}
+	followBtrfsReplace(testUUID, "/DATA/Data", 2)
+	assert.Assert(t, is.Contains(writes(*ran), "btrfs balance start --bg -dconvert=raid1,soft -mconvert=raid1,soft /DATA/Data"))
+}

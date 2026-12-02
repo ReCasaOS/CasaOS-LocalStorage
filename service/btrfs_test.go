@@ -217,3 +217,10 @@ func TestABtrfsMirrorIsFoundByItsName(t *testing.T) {
 	_, err = RAIDArrayNamed(t.TempDir(), "md7")
 	assert.ErrorIs(t, err, ErrNoRAIDArray)
 }
+
+// btrfs balance status exits 1 while a balance runs: what it printed is the answer, not an error to drop
+func TestWhatACommandPrintsBeforeItFailsIsKept(t *testing.T) {
+	out, err := btrfsOutput("sh", "-c", "echo \"Balance on '/mnt' is running\"; exit 1")
+	assert.Assert(t, err != nil)
+	assert.Assert(t, parseBalanceStatus(out).Running)
+}
