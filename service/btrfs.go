@@ -106,6 +106,14 @@ func btrfsArray(fs btrfsFS, r btrfsReading, st *btrfsMirror) RAIDArray {
 	if a.Path == "" {
 		a.Path = "UUID=" + fs.UUID
 	}
+	if st != nil {
+		hour := st.ScrubHour
+		a.ScrubHour = &hour
+		if !st.LastScrub.IsZero() {
+			last := st.LastScrub
+			a.LastScrub = &last
+		}
+	}
 	extra := false // chunks kept in another profile than raid1: written while a disk was missing
 	if onlyRAID1(r.Data) && onlyRAID1(r.Meta) {
 		a.Level = "raid1"

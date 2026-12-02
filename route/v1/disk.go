@@ -242,7 +242,7 @@ func raidAnswer(ctx echo.Context, err error) error {
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrRAIDDiskNotFree), errors.Is(err, service.ErrRAIDDiskTooSmall), errors.Is(err, service.ErrRAIDNotFaulty),
 		errors.Is(err, service.ErrRAIDLevel), errors.Is(err, service.ErrRAIDTooFewDisks), errors.Is(err, service.ErrRAIDSameDisk), errors.Is(err, service.ErrRAIDConsent),
-		errors.Is(err, service.ErrRAIDNotMirror), errors.Is(err, service.ErrRAIDNotMember), errors.Is(err, service.ErrRAIDFilesystem), errors.Is(err, service.ErrRAIDEngine), errors.Is(err, service.ErrRAIDNoSuchDisk):
+		errors.Is(err, service.ErrRAIDNotMirror), errors.Is(err, service.ErrRAIDNotMember), errors.Is(err, service.ErrRAIDFilesystem), errors.Is(err, service.ErrRAIDEngine), errors.Is(err, service.ErrRAIDNoSuchDisk), errors.Is(err, service.ErrBtrfsScrubHour):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrRAIDWhole), errors.Is(err, service.ErrRAIDNotRunning), errors.Is(err, service.ErrNoMDADM), errors.Is(err, service.ErrRAIDNotSettled),
 		errors.Is(err, service.ErrRAIDSystem), errors.Is(err, service.ErrRAIDPooled), errors.Is(err, service.ErrRAIDLayered), errors.Is(err, service.ErrRAIDInUse),

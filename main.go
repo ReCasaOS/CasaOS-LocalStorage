@@ -187,6 +187,10 @@ func main() {
 	if _, err := crontab.AddFunc("0 0 * * * *", func() { service.RunSnapRAIDSchedule(time.Now()) }); err != nil {
 		logger.Error("crontab add func error", zap.Error(err))
 	}
+	// the monthly scrub of each Btrfs mirror, at its hour
+	if _, err := crontab.AddFunc("0 0 * * * *", func() { service.RunBtrfsSchedule(time.Now()) }); err != nil {
+		logger.Error("crontab add func error", zap.Error(err))
+	}
 
 	// a Btrfs mirror whose missing disk came back is marked for a resync; one whole again with chunks of one copy is resynced now
 	if _, err := crontab.AddFunc("@every 1m", service.NoteReturnedBtrfsDisks); err != nil {

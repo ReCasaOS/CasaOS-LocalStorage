@@ -107,3 +107,25 @@ func PostRAIDResync(ctx echo.Context) error {
 	}
 	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: array})
 }
+
+// PutRAIDSchedule sets the hour (0 to 23) of the monthly scrub of the Btrfs mirror :name ({"hour": 3}).
+func PutRAIDSchedule(ctx echo.Context) error {
+	var request struct {
+		Hour *int `json:"hour"`
+	}
+	if err := ctx.Bind(&request); err != nil || request.Hour == nil {
+		return raidAnswer(ctx, service.ErrBtrfsScrubHour)
+	}
+	array, err := service.RAIDArrayNamed("/sys", ctx.Param("name"))
+	if err != nil {
+		return raidAnswer(ctx, err)
+	}
+	if array.Engine != "btrfs" {
+		return raidAnswer(ctx, service.ErrRAIDEngine)
+	}
+	if err := service.SetBtrfsScrubHour(array, *request.Hour); err != nil {
+		return raidAnswer(ctx, err)
+	}
+	array, _ = service.RAIDArrayNamed("/sys", array.Name)
+	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: array})
+}

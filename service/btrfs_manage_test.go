@@ -45,7 +45,7 @@ func ourArray(t *testing.T, show string) RAIDArray {
 func writes(ran []string) []string {
 	var out []string
 	for _, line := range ran {
-		if !strings.Contains(line, " status") && !strings.HasPrefix(line, "btrfs filesystem show") && !strings.HasPrefix(line, "btrfs device stats") {
+		if !strings.Contains(line, " status") && !strings.HasPrefix(line, "btrfs filesystem show") && !strings.HasPrefix(line, "btrfs device stats") && !strings.HasPrefix(line, "btrfs filesystem df") {
 			out = append(out, line)
 		}
 	}

@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // RAIDArray is a Linux software RAID array (md) as the kernel shows it under
@@ -16,9 +17,9 @@ type RAIDArray struct {
 	Engine  string `json:"engine"`
 	Managed bool   `json:"managed"`
 	Reason  string `json:"reason,omitempty"`
-	Name    string `json:"name"` // md0
-	Path  string `json:"path"`  // /dev/md0
-	Level string `json:"level"` // raid1, raid5, raid10…
+	Name    string `json:"name"`  // md0
+	Path    string `json:"path"`  // /dev/md0
+	Level   string `json:"level"` // raid1, raid5, raid10…
 	// State sums the array up: ok, degraded (members missing or failed),
 	// rebuilding (a member is being rebuilt), resyncing, checking, reshaping,
 	// or inactive (not running: its data cannot be reached).
@@ -41,6 +42,9 @@ type RAIDArray struct {
 	Progress  float64      `json:"progress"`
 	Remaining int64        `json:"remaining"`
 	Members   []RAIDMember `json:"members"`
+	// ScrubHour and LastScrub are the monthly scrub of a Btrfs mirror ReCasaOS made: its hour (0 to 23) and when it last ran; absent otherwise.
+	ScrubHour *int       `json:"scrub_hour,omitempty"`
+	LastScrub *time.Time `json:"last_scrub,omitempty"`
 }
 
 // RAIDMember is a device of an array.
