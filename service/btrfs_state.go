@@ -30,8 +30,14 @@ type btrfsMirror struct {
 	Baseline  map[int]int64 `json:"baseline"`
 	ScrubHour int           `json:"scrub_hour"`
 	LastScrub time.Time     `json:"last_scrub"`
-	// Returned says a disk that was missing came back while the mirror ran without it: its data is behind until a resync.
-	Returned bool `json:"returned"`
+	// Degraded says the mirror ran without one of its disks (mounted degraded, or seen missing a disk): until a resync, a replace or the removal of
+	// the missing disk, a disk that is there again may be behind, and data written meanwhile may have one copy.
+	Degraded bool `json:"degraded"`
+	// LastError is why the last job left running after an answer (a replace, a removal, a resync) did not end well; empty once one ends well.
+	LastError string `json:"last_error,omitempty"`
+	// ScrubErrors and ScrubUncorrectable are what the last scrub found: errors repaired from the other copy, errors it could not repair.
+	ScrubErrors        int64 `json:"scrub_errors"`
+	ScrubUncorrectable int64 `json:"scrub_uncorrectable"`
 }
 
 // Seams for the tests.

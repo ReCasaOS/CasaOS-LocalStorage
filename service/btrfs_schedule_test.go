@@ -10,6 +10,7 @@ import (
 
 // scheduleFake is a box with our mirror, mounted, its scrubs answered by scrubStatus; it records the notices.
 func scheduleFake(t *testing.T, scrubStatus string, lastScrub time.Time) (*[]string, *[]string) {
+	var notices []string
 	t.Helper()
 	ran := manageFake(t, map[string]string{
 		"btrfs filesystem show": btrfsOut(t, "6.14", "show-healthy.txt"),
@@ -18,11 +19,9 @@ func scheduleFake(t *testing.T, scrubStatus string, lastScrub time.Time) (*[]str
 		"btrfs scrub status":    scrubStatus,
 	})
 	assert.NilError(t, updateBtrfsState(testUUID, func(m *btrfsMirror) { m.ScrubHour, m.LastScrub = 3, lastScrub }))
-	savedMount, savedNotify := btrfsMountOf, btrfsNotify
-	btrfsMountOf = func(fs btrfsFS) string { return "/DATA/Data" }
-	var notices []string
-	btrfsNotify = func(level, text string) { notices = append(notices, level+": "+text) }
-	t.Cleanup(func() { btrfsMountOf, btrfsNotify = savedMount, savedNotify })
+	savedMounts := btrfsMounts
+	btrfsMounts = func() []string { return []string{"/DATA/Data"} }
+	t.Cleanup(func() { btrfsMounts = savedMounts })
 	return ran, &notices
 }
 
@@ -67,22 +66,22 @@ func TestOneScrubAtATime(t *testing.T) {
 }
 
 func TestACleanScrubMovesTheBaseline(t *testing.T) {
-	_, notices := scheduleFake(t, btrfsOut(t, "6.14", "scrub-done-errors.txt"), time.Time{})
+	scheduleFake(t, btrfsOut(t, "6.14", "scrub-done-errors.txt"), time.Time{})
 	NoteBtrfsScrubEnd(testUUID, "/DATA/Data", night)
 	state, _ := loadBtrfsState()
 	// the errors it found were corrected: they become the normal
 	assert.Equal(t, int64(12800), state[testUUID].Baseline[2])
 	assert.Assert(t, night.Equal(state[testUUID].LastScrub))
-	assert.DeepEqual(t, []string{"warning: The check of the RAID btrfs-f7820445 repaired 12800 errors from the other copy"}, *notices)
+	assert.Equal(t, int64(12800), state[testUUID].ScrubErrors)
 }
 
 func TestUncorrectableErrorsKeepTheBaseline(t *testing.T) {
 	bad := "UUID: " + testUUID + "\nScrub started:    Wed Dec  2 21:44:33 2026\nStatus:           finished\nError summary:    csum=10\n  Corrected:      4\n  Uncorrectable:  6\n  Unverified:     0\n"
-	_, notices := scheduleFake(t, bad, time.Time{})
+	scheduleFake(t, bad, time.Time{})
 	NoteBtrfsScrubEnd(testUUID, "/DATA/Data", night)
 	state, _ := loadBtrfsState()
 	assert.Equal(t, int64(0), state[testUUID].Baseline[2])
-	assert.DeepEqual(t, []string{"danger: The check of the RAID btrfs-f7820445 found 6 errors it could not repair"}, *notices)
+	assert.Equal(t, int64(6), state[testUUID].ScrubUncorrectable)
 }
 
 func TestTheScrubHourIsSet(t *testing.T) {

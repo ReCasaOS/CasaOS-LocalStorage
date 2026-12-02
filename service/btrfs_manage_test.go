@@ -15,8 +15,13 @@ var mirrorDiskD = model.LSBLKModel{Name: "sdd", Path: "/dev/sdd", Type: "disk", 
 // manageFake records every command and answers the status commands with what is given.
 func manageFake(t *testing.T, outputs map[string]string) *[]string {
 	t.Helper()
+	return manageFakeKeep(t, recordRuns(t, false, ""), outputs)
+}
+
+// manageFakeKeep is manageFake on the recorder ran (recordRuns, which may refuse some commands).
+func manageFakeKeep(t *testing.T, ran *[]string, outputs map[string]string) *[]string {
+	t.Helper()
 	logger.LogInitConsoleOnly()
-	ran := recordRuns(t, false, "")
 	savedHas, savedOut, savedWait := hasBtrfs, btrfsOutput, btrfsPollWait
 	hasBtrfs = func() bool { return true }
 	btrfsPollWait = func() {}

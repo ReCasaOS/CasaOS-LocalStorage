@@ -141,6 +141,8 @@ func TestRealMirrorCycle(t *testing.T) {
 	assert.DeepEqual(t, []string{"raid1"}, meta)
 	m = onlyMirror(t)
 	assert.Equal(t, 0, m.Missing)
+	// the degraded start was remembered, and the replace ended it: the mirror is whole and says so
+	assert.Equal(t, "ok", m.State, m.Reason)
 	state, _ := loadBtrfsState()
 	for _, st := range state {
 		assert.Equal(t, c.Name, st.Devices[lost.Slot].Disk)

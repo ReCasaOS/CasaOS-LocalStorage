@@ -1,9 +1,7 @@
 package service
 
 import (
-	"bufio"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -15,9 +13,9 @@ import (
 )
 
 // A Btrfs mirror at the start of the box, and the disk that was missing when it comes back. A mirror whose disk is late is waited for as an md array is; one
-// whose disk is gone mounts with -o degraded, once, and says so; never is degraded written anywhere to stay. A disk that comes back while the mirror runs is
-// taken in by the kernel at the next scan, its data behind: the mirror reads degraded until a resync (a scrub, then the chunks written with one copy given
-// their second).
+// whose disk is gone mounts with -o degraded, once, and says so; never is degraded written anywhere to stay. That it ran degraded is kept in btrfs.json: a
+// disk that is back (the kernel takes it in at the scan, or the next boot mounts plainly) has its data behind, and the mirror reads degraded until a resync
+// (a scrub, then the chunks written with one copy given their second), a replace or the removal of the missing disk.
 
 // Seams for the tests.
 var (
@@ -31,8 +29,6 @@ var (
 		}
 		return nil
 	}
-	// btrfsMountOptions are the options a mount point is mounted with, from /proc/self/mounts.
-	btrfsMountOptions = mountOptionsOf
 )
 
 // btrfsMissingMembers says whether a mirror ReCasaOS made has fewer partitions in list than it has disks.
@@ -87,6 +83,10 @@ func mountBtrfs(path, mountPoint string, plain func(path, mountPoint string) err
 	if derr := btrfsDegradedMount(path, mountPoint); derr != nil {
 		return false, fmt.Errorf("%v; and degraded: %w", err, derr)
 	}
+	// remembered, for the boot where the disk is back and the mount is plain again
+	if err := updateBtrfsState(fs[0].UUID, func(m *btrfsMirror) { m.Degraded = true }); err != nil {
+		logger.Error("error when keeping a degraded mount", zap.Error(err), zap.String("mirror", fs[0].UUID))
+	}
 	return true, nil
 }
 
@@ -104,33 +104,6 @@ func btrfsMountedUUIDs(list []model.LSBLKModel, mountPoints map[string]string) m
 	return mounted
 }
 
-// NoteReturnedBtrfsDisks marks, in btrfs.json, a mirror mounted degraded that no longer misses a disk: the disk came back, behind. Nothing is mounted again.
-func NoteReturnedBtrfsDisks() {
-	if !hasBtrfs() {
-		return
-	}
-	state, err := loadBtrfsState()
-	if err != nil || len(state) == 0 {
-		return
-	}
-	_ = raidRun("btrfs", "device", "scan")
-	out, _ := btrfsOutput("btrfs", "filesystem", "show", "--raw")
-	for _, fs := range parseBtrfsShow(out) {
-		m, ok := state[fs.UUID]
-		if !ok || m.Returned || fs.Missing > 0 {
-			continue
-		}
-		mount := btrfsMountOf(fs)
-		if mount == "" || !strings.Contains(","+btrfsMountOptions(mount)+",", ",degraded,") {
-			continue
-		}
-		logger.Info("a disk of a Btrfs mirror came back: the mirror needs a resync", zap.String("mount", mount))
-		if err := updateBtrfsState(fs.UUID, func(m *btrfsMirror) { m.Returned = true }); err != nil {
-			logger.Error("error when keeping a returned disk", zap.Error(err), zap.String("mirror", fs.UUID))
-		}
-	}
-}
-
 // ResyncBtrfsMirror brings a mirror whose every disk is there back to two copies of everything: a scrub, which rewrites what a returned disk has behind from
 // the good copy, then a balance that gives their second copy to the chunks written while a disk was missing. It runs in the background; the mirror stays mounted.
 func ResyncBtrfsMirror(array RAIDArray) error {
@@ -144,16 +117,27 @@ func ResyncBtrfsMirror(array RAIDArray) error {
 	if array.State != "degraded" {
 		return ErrRAIDWhole
 	}
+	if array.Action != "idle" {
+		return ErrRAIDNotSettled
+	}
 	mount := array.Path
 	btrfsGo(func() {
+		// the stale copies are only trusted once a scrub has read everything and repaired what differs
 		if err := raidRun("btrfs", "scrub", "start", "-B", mount); err != nil {
-			logger.Error("error when scrubbing a Btrfs mirror to resync it", zap.Error(err), zap.String("mount", mount))
-		}
-		if err := raidRun("btrfs", "balance", "start", "-dconvert=raid1,soft", "-mconvert=raid1,soft", mount); err != nil {
-			logger.Error("error when giving a Btrfs mirror its second copies", zap.Error(err), zap.String("mount", mount))
+			keepBtrfsError(uuid, fmt.Sprintf("the resync's check did not end: %v", err))
 			return
 		}
-		if err := updateBtrfsState(uuid, func(m *btrfsMirror) { m.Returned = false }); err != nil {
+		out, _ := btrfsOutput("btrfs", "scrub", "status", mount)
+		if p := parseScrubStatus(out); p.Uncorrectable > 0 {
+			_ = updateBtrfsState(uuid, func(m *btrfsMirror) { m.ScrubErrors, m.ScrubUncorrectable = p.Errors, p.Uncorrectable })
+			keepBtrfsError(uuid, fmt.Sprintf("the resync's check found %d errors it could not repair", p.Uncorrectable))
+			return
+		}
+		if err := raidRun("btrfs", "balance", "start", "-dconvert=raid1,soft", "-mconvert=raid1,soft", mount); err != nil {
+			keepBtrfsError(uuid, fmt.Sprintf("the second copies could not be made: %v", err))
+			return
+		}
+		if err := updateBtrfsState(uuid, func(m *btrfsMirror) { m.Degraded, m.LastError = false, "" }); err != nil {
 			logger.Error("error when keeping a resync", zap.Error(err), zap.String("mirror", uuid))
 		}
 	})
@@ -169,20 +153,4 @@ func ResyncBtrfsMirrorsThatNeedIt() {
 			}
 		}
 	}
-}
-
-func mountOptionsOf(mount string) string {
-	f, err := os.Open("/proc/self/mounts")
-	if err != nil {
-		return ""
-	}
-	defer f.Close()
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		fields := strings.Fields(sc.Text())
-		if len(fields) >= 4 && strings.ReplaceAll(fields[1], `\040`, " ") == mount {
-			return fields[3]
-		}
-	}
-	return ""
 }

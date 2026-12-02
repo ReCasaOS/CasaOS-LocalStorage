@@ -9,7 +9,9 @@ import (
 	"strings"
 )
 
-// Btrfs mirrors as RAID arrays: what GET /v1/disks/raid lists beside the md arrays. Reading only: the six commands below ask the kernel, they write nothing.
+// Btrfs mirrors as RAID arrays: what GET /v1/disks/raid lists beside the md arrays. Reading only, and only what the kernel holds: a mounted filesystem is
+// asked through its mount point (ioctls, no disk read), a mirror of ours that is not mounted is told from btrfs.json. No `btrfs filesystem show` without a
+// mount point: that one reads the superblock of every disk, and would wake a sleeping one.
 
 // btrfsReading is what the status commands said of a mounted filesystem.
 type btrfsReading struct {
@@ -28,42 +30,67 @@ var (
 		return string(out), err
 	}
 	hasBtrfs = func() bool { _, err := exec.LookPath("btrfs"); return err == nil }
-	// btrfsMountOf is where the filesystem is mounted, from /proc/self/mounts; empty when it is not.
-	btrfsMountOf = mountOfBtrfs
+	// btrfsMounts are the mount points of the Btrfs filesystems, from /proc/self/mounts, the system's own "/" left out.
+	btrfsMounts = mountedBtrfs
 )
 
 var btrfsPartitionSuffix = regexp.MustCompile(`^(.*?)(p?\d+)$`)
 
-// BtrfsArrays lists the Btrfs filesystems of two disks or more: those ReCasaOS made (in btrfs.json), mounted or not, and those made by hand that are mounted.
+// BtrfsArrays lists the Btrfs filesystems of two disks or more that are mounted, ours or made by hand, and the mirrors ReCasaOS made that are not.
+// A mirror of ours seen missing a disk is remembered as degraded (btrfs.json), for the day the disk is back.
 func BtrfsArrays() []RAIDArray {
 	arrays := []RAIDArray{}
 	if !hasBtrfs() {
 		return arrays
 	}
-	out, err := btrfsOutput("btrfs", "filesystem", "show", "--raw")
-	if err != nil && out == "" {
-		return arrays
-	}
 	state, _ := loadBtrfsState()
-	for _, fs := range parseBtrfsShow(out) {
-		if len(fs.Devices) < 2 {
+	seen := map[string]bool{}
+	for _, mount := range btrfsMounts() {
+		out, _ := btrfsOutput("btrfs", "filesystem", "show", "--raw", mount)
+		shown := parseBtrfsShow(out)
+		if len(shown) != 1 || len(shown[0].Devices) < 2 || seen[shown[0].UUID] {
 			continue
 		}
+		fs := shown[0]
+		seen[fs.UUID] = true
 		var st *btrfsMirror
 		if m, ok := state[fs.UUID]; ok {
+			if fs.Missing > 0 && !m.Degraded {
+				m.Degraded = true
+				_ = updateBtrfsState(fs.UUID, func(kept *btrfsMirror) { kept.Degraded = true })
+			}
 			st = &m
 		}
-		r := btrfsReading{Mount: btrfsMountOf(fs), Scrub: btrfsProgress{Percent: -1}, Replace: btrfsProgress{Percent: -1}, Balance: btrfsProgress{Percent: -1}}
-		if r.Mount == "" && st == nil {
+		arrays = append(arrays, btrfsArray(fs, readBtrfs(fs, mount), st))
+	}
+	for uuid, m := range state {
+		if seen[uuid] {
 			continue
 		}
-		if r.Mount != "" {
-			r = readBtrfs(fs, r.Mount)
+		m := m
+		fs := btrfsFS{UUID: uuid}
+		for devid, d := range m.Devices {
+			fs.Devices = append(fs.Devices, btrfsDevice{DevID: devid, Size: d.Size})
 		}
-		arrays = append(arrays, btrfsArray(fs, r, st))
+		sort.Slice(fs.Devices, func(i, j int) bool { return fs.Devices[i].DevID < fs.Devices[j].DevID })
+		idle := btrfsProgress{Percent: -1}
+		arrays = append(arrays, btrfsArray(fs, btrfsReading{Scrub: idle, Replace: idle, Balance: idle}, &m))
 	}
 	sort.Slice(arrays, func(i, j int) bool { return arrays[i].Name < arrays[j].Name })
 	return arrays
+}
+
+// InBtrfsMirror says whether the filesystem uuid is a mirror ReCasaOS made: none of its disks is formatted alone.
+func InBtrfsMirror(uuid string) bool {
+	if uuid == "" {
+		return false
+	}
+	state, err := loadBtrfsState()
+	if err != nil {
+		return false
+	}
+	_, ok := state[uuid]
+	return ok
 }
 
 // AllRAIDArrays is the md arrays then the Btrfs mirrors.
@@ -97,6 +124,7 @@ func btrfsArray(fs btrfsFS, r btrfsReading, st *btrfsMirror) RAIDArray {
 		Disks:     len(fs.Devices),
 		Missing:   fs.Missing,
 		Size:      mirrorRoom(fs.Devices),
+		Used:      fs.Used,
 		Action:    "idle",
 		Progress:  -1,
 		Remaining: -1,
@@ -111,6 +139,8 @@ func btrfsArray(fs btrfsFS, r btrfsReading, st *btrfsMirror) RAIDArray {
 		if !st.LastScrub.IsZero() {
 			last := st.LastScrub
 			a.LastScrub = &last
+			found, lost := st.ScrubErrors, st.ScrubUncorrectable
+			a.ScrubErrors, a.ScrubUncorrectable = &found, &lost
 		}
 	}
 	extra := false // chunks kept in another profile than raid1: written while a disk was missing
@@ -122,18 +152,22 @@ func btrfsArray(fs btrfsFS, r btrfsReading, st *btrfsMirror) RAIDArray {
 		a.Level = strings.Join(append(append([]string{}, r.Data...), notIn(r.Meta, r.Data)...), ",")
 	}
 	for _, d := range fs.Devices {
-		m := RAIDMember{Slot: d.DevID, Errors: r.Errors[d.DevID], State: "active"}
+		m := RAIDMember{Slot: d.DevID, Errors: r.Errors[d.DevID], State: "active", Size: d.Size}
+		var kept btrfsDeviceInfo
 		if st != nil {
-			m.Disk = st.Devices[d.DevID].Disk
+			kept = st.Devices[d.DevID]
 		}
 		switch {
 		case d.Missing:
-			m.Name, m.State = "missing", "missing"
+			// gone: named as it was when it joined, the name the kernel gave it then
+			m.Name, m.State, m.Disk, m.Model, m.Serial = "missing", "missing", kept.Disk, kept.Model, kept.Serial
+		case d.Path == "":
+			// a mirror of ours that is not mounted: what was kept is all there is
+			m.State, m.Disk, m.Model, m.Serial = "missing", kept.Disk, kept.Model, kept.Serial
 		default:
+			// there: named by the partition it is on now (a reboot may have given the disks other names)
 			m.Name = strings.TrimPrefix(d.Path, "/dev/")
-			if m.Disk == "" {
-				m.Disk = btrfsPartitionSuffix.ReplaceAllString(m.Name, "$1")
-			}
+			m.Disk = btrfsPartitionSuffix.ReplaceAllString(m.Name, "$1")
 			base := int64(0)
 			if st != nil {
 				base = st.Baseline[d.DevID]
@@ -162,8 +196,8 @@ func btrfsArray(fs btrfsFS, r btrfsReading, st *btrfsMirror) RAIDArray {
 		}
 	case fs.Missing > 0:
 		a.State, a.Reason = "degraded", "a disk is missing"
-	case st != nil && st.Returned:
-		a.State, a.Reason = "degraded", "a disk came back: the mirror needs a resync"
+	case st != nil && st.Degraded:
+		a.State, a.Reason = "degraded", "the mirror ran without one of its disks: it needs a resync"
 	case extra && !r.Balance.Running:
 		a.State, a.Reason = "degraded", "some data was written while a disk was missing and has one copy: the mirror needs a resync"
 	case r.Balance.Running:
@@ -172,6 +206,11 @@ func btrfsArray(fs btrfsFS, r btrfsReading, st *btrfsMirror) RAIDArray {
 		a.State = "checking"
 	default:
 		a.State = "ok"
+	}
+	if st != nil && st.LastError != "" && a.Reason == "" {
+		a.Reason = st.LastError
+	} else if st != nil && st.LastError != "" {
+		a.Reason += "; " + st.LastError
 	}
 	return a
 }
@@ -213,25 +252,22 @@ func notIn(list, other []string) []string {
 	return out
 }
 
-// mountOfBtrfs reads /proc/self/mounts for the first mount of one of the filesystem's devices.
-func mountOfBtrfs(fs btrfsFS) string {
+// mountedBtrfs reads /proc/self/mounts for the mount points of Btrfs filesystems but "/", each once.
+func mountedBtrfs() []string {
 	f, err := os.Open("/proc/self/mounts")
 	if err != nil {
-		return ""
+		return nil
 	}
 	defer f.Close()
-	paths := map[string]bool{}
-	for _, d := range fs.Devices {
-		if d.Path != "" {
-			paths[d.Path] = true
-		}
-	}
+	var mounts []string
+	seen := map[string]bool{}
 	sc := bufio.NewScanner(f)
 	for sc.Scan() {
 		fields := strings.Fields(sc.Text())
-		if len(fields) >= 3 && fields[2] == "btrfs" && paths[fields[0]] && fields[1] != "/" {
-			return strings.ReplaceAll(fields[1], `\040`, " ")
+		if len(fields) >= 3 && fields[2] == "btrfs" && fields[1] != "/" && !seen[fields[0]] {
+			seen[fields[0]] = true
+			mounts = append(mounts, strings.ReplaceAll(fields[1], `\040`, " "))
 		}
 	}
-	return ""
+	return mounts
 }

@@ -107,67 +107,17 @@ func TestTheSecondMemberOfAMountedMirrorIsNotMountedAgain(t *testing.T) {
 	assert.Assert(t, !btrfsMountedUUIDs(list, map[string]string{testUUID: "/DATA/Data"})[testUUID])
 }
 
-// returnFake answers a mounted mirror whose disk came back.
-func returnFake(t *testing.T, mountsLine string, show string) *[]string {
-	t.Helper()
-	ran := recordRuns(t, false, "")
-	savedOut, savedHas, savedMount, savedOpts := btrfsOutput, hasBtrfs, btrfsMountOf, btrfsMountOptions
-	hasBtrfs = func() bool { return true }
-	btrfsMountOf = func(fs btrfsFS) string { return "/DATA/Data" }
-	btrfsMountOptions = func(mount string) string { return mountsLine }
-	btrfsOutput = func(name string, args ...string) (string, error) {
-		line := strings.Join(append([]string{name}, args...), " ")
-		*ran = append(*ran, line)
-		if strings.HasPrefix(line, "btrfs filesystem show") {
-			return show, nil
-		}
-		return "", nil
-	}
-	t.Cleanup(func() {
-		btrfsOutput, hasBtrfs, btrfsMountOf, btrfsMountOptions = savedOut, savedHas, savedMount, savedOpts
-	})
-	btrfsStateIn(t)
-	assert.NilError(t, saveBtrfsState(ourState()))
-	return ran
-}
-
-func TestAReturningDiskIsNotedNotMounted(t *testing.T) {
-	show := strings.Replace(btrfsOut(t, "6.14", "show-returned-mount.txt"), "49b8d761-3195-4799-b2be-d0dd54df6135", testUUID, 1)
-	ran := returnFake(t, "rw,relatime,degraded,ssd", show)
-	NoteReturnedBtrfsDisks()
-	state, _ := loadBtrfsState()
-	assert.Assert(t, state[testUUID].Returned)
-	for _, line := range *ran {
-		assert.Assert(t, !strings.Contains(line, "mount"), line)
-	}
-}
-
-func TestAMirrorStillMissingItsDiskIsNotReturned(t *testing.T) {
-	ran := returnFake(t, "rw,relatime,degraded,ssd", btrfsOut(t, "6.14", "show-degraded.txt"))
-	_ = ran
-	NoteReturnedBtrfsDisks()
-	state, _ := loadBtrfsState()
-	assert.Assert(t, !state[testUUID].Returned)
-}
-
-func TestAMirrorMountedWholeIsNotReturned(t *testing.T) {
-	returnFake(t, "rw,relatime,ssd", btrfsOut(t, "6.14", "show-healthy.txt"))
-	NoteReturnedBtrfsDisks()
-	state, _ := loadBtrfsState()
-	assert.Assert(t, !state[testUUID].Returned)
-}
-
 func TestResyncScrubsThenConverts(t *testing.T) {
 	ran := manageFake(t, map[string]string{"btrfs scrub status": btrfsOut(t, "6.14", "scrub-done-clean.txt")})
-	assert.NilError(t, updateBtrfsState(testUUID, func(m *btrfsMirror) { m.Returned = true }))
+	assert.NilError(t, updateBtrfsState(testUUID, func(m *btrfsMirror) { m.Degraded = true }))
 	st := ours()
-	st.Returned = true
+	st.Degraded = true
 	fs, r := healthyReading(t)
 	assert.NilError(t, ResyncBtrfsMirror(btrfsArray(fs, r, st)))
 	waitBtrfsJobs()
 	assert.DeepEqual(t, []string{"btrfs scrub start -B /DATA/Data", "btrfs balance start -dconvert=raid1,soft -mconvert=raid1,soft /DATA/Data"}, writes(*ran))
 	state, _ := loadBtrfsState()
-	assert.Assert(t, !state[testUUID].Returned)
+	assert.Assert(t, !state[testUUID].Degraded)
 }
 
 func TestAWholeMirrorNeedsNoResync(t *testing.T) {
@@ -182,9 +132,9 @@ func TestAMirrorWithSingleChunksResyncsItselfAtBoot(t *testing.T) {
 		"btrfs filesystem df":   btrfsOut(t, "6.14", "df-after-degraded.txt"),
 		"btrfs scrub status":    btrfsOut(t, "6.14", "scrub-done-clean.txt"),
 	})
-	savedMount := btrfsMountOf
-	btrfsMountOf = func(fs btrfsFS) string { return "/DATA/Data" }
-	t.Cleanup(func() { btrfsMountOf = savedMount })
+	savedMounts := btrfsMounts
+	btrfsMounts = func() []string { return []string{"/DATA/Data"} }
+	t.Cleanup(func() { btrfsMounts = savedMounts })
 	ResyncBtrfsMirrorsThatNeedIt()
 	waitBtrfsJobs()
 	assert.Assert(t, is.Contains(writes(*ran), "btrfs balance start -dconvert=raid1,soft -mconvert=raid1,soft /DATA/Data"))

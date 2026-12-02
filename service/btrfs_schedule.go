@@ -2,30 +2,20 @@ package service
 
 import (
 	"errors"
-	"fmt"
 	"sync/atomic"
 	"time"
 
 	"github.com/ReCasaOS/CasaOS-Common/utils/logger"
-	"github.com/ReCasaOS/CasaOS-LocalStorage/common"
 	"go.uber.org/zap"
 )
 
 // The monthly scrub of each Btrfs mirror ReCasaOS made: at its hour, when the last one is 30 days old, never while the box does another long job on a mirror
-// (a replace, a balance, a scrub), one mirror at a time. A scrub that repaired errors says so; one that could not repair them says it louder. After a scrub
-// that left nothing to repair, the error counters of each disk are the new normal.
+// (a replace, a balance, a scrub), one mirror at a time. What it found (repaired, not repairable) is kept and the listing says it, for Needs attention.
+// After a scrub that left nothing to repair, the error counters of each disk are the new normal.
 
 var ErrBtrfsScrubHour = errors.New("the hour of the scrub is 0 to 23")
 
 const btrfsScrubEvery = 30 * 24 * time.Hour
-
-// btrfsNotify tells the dashboard about a scrub (level warning or danger), a var for the tests.
-var btrfsNotify = func(level, text string) {
-	message := map[string]interface{}{"data": map[string]interface{}{"level": level, "message": text}}
-	if err := MyService.Notify().SendNotify(common.ServiceName+":raid", message); err != nil {
-		logger.Error("error when sending notification", zap.Error(err), zap.String("message", text))
-	}
-}
 
 // btrfsScrubbing is set while a scheduled scrub runs: the next hour does not start another.
 var btrfsScrubbing atomic.Bool
@@ -72,12 +62,8 @@ func NoteBtrfsScrubEnd(uuid, mount string, now time.Time) {
 	if p.Status != "finished" {
 		return
 	}
-	name := "btrfs-" + uuid[:min(8, len(uuid))]
-	switch {
-	case p.Uncorrectable > 0:
-		btrfsNotify("danger", fmt.Sprintf("The check of the RAID %s found %d errors it could not repair", name, p.Uncorrectable))
-	case p.Errors > 0:
-		btrfsNotify("warning", fmt.Sprintf("The check of the RAID %s repaired %d errors from the other copy", name, p.Errors))
+	if p.Errors > 0 {
+		logger.Info("the scrub of a Btrfs mirror found errors", zap.String("mount", mount), zap.Int64("errors", p.Errors), zap.Int64("uncorrectable", p.Uncorrectable))
 	}
 	var errs map[int]int64
 	if p.Uncorrectable == 0 {
@@ -91,6 +77,7 @@ func NoteBtrfsScrubEnd(uuid, mount string, now time.Time) {
 	}
 	if err := updateBtrfsState(uuid, func(m *btrfsMirror) {
 		m.LastScrub = now
+		m.ScrubErrors, m.ScrubUncorrectable = p.Errors, p.Uncorrectable
 		for devid, n := range errs {
 			m.Baseline[devid] = n
 		}

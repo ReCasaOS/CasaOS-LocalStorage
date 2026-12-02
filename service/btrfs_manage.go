@@ -21,7 +21,17 @@ import (
 var (
 	ErrRAIDNotManaged = errors.New("this Btrfs was made outside ReCasaOS: manage it by hand")
 	ErrRAIDNoSuchDisk = errors.New("no such disk in this array")
+	ErrRAIDNoRoom     = errors.New("the other disks cannot hold two copies of what the mirror holds")
+	ErrBtrfsMember    = errors.New("this disk is part of a Btrfs mirror: delete the mirror to free its disks")
 )
+
+// keepBtrfsError keeps why a job left running after an answer did not end well: the mirror says it until a job ends well.
+func keepBtrfsError(uuid, reason string) {
+	logger.Error("a job of a Btrfs mirror did not end well", zap.String("mirror", uuid), zap.String("reason", reason))
+	if err := updateBtrfsState(uuid, func(m *btrfsMirror) { m.LastError = reason }); err != nil {
+		logger.Error("error when keeping the error of a job", zap.Error(err), zap.String("mirror", uuid))
+	}
+}
 
 // Seams for the tests.
 var (
@@ -187,13 +197,15 @@ func followBtrfsReplace(uuid, mount string, devid int) {
 			continue
 		}
 		if p.Status != "finished" {
-			logger.Error("a replace of a Btrfs mirror did not finish", zap.String("mount", mount), zap.String("status", strings.TrimSpace(out)))
+			keepBtrfsError(uuid, fmt.Sprintf("the replace of disk %d did not finish: %s", devid, strings.TrimSpace(out)))
 			return
 		}
 		break
 	}
+	balanced := true
 	if err := raidRun("btrfs", "balance", "start", "--bg", "-dconvert=raid1,soft", "-mconvert=raid1,soft", mount); err != nil {
-		logger.Error("error when giving a Btrfs mirror its second copies after a replace", zap.Error(err), zap.String("mount", mount))
+		keepBtrfsError(uuid, fmt.Sprintf("the second copies could not be made after the replace: %v", err))
+		balanced = false
 	}
 	stats, _ := btrfsOutput("btrfs", "device", "stats", mount)
 	show, _ := btrfsOutput("btrfs", "filesystem", "show", "--raw", mount)
@@ -202,7 +214,12 @@ func followBtrfsReplace(uuid, mount string, devid int) {
 		devs = fs[0].Devices
 	}
 	errs := parseBtrfsStats(stats, devs)
-	if err := updateBtrfsState(uuid, func(m *btrfsMirror) { m.Baseline[devid] = errs[devid] }); err != nil {
+	if err := updateBtrfsState(uuid, func(m *btrfsMirror) {
+		m.Baseline[devid] = errs[devid]
+		if balanced {
+			m.Degraded, m.LastError = false, ""
+		}
+	}); err != nil {
 		logger.Error("error when keeping the baseline of a replaced disk", zap.Error(err), zap.String("mirror", uuid))
 	}
 }
@@ -233,6 +250,18 @@ func RemoveBtrfsDisk(array RAIDArray, member string) error {
 	if left < 2 {
 		return fmt.Errorf("%w: a mirror keeps two disks", ErrRAIDTooFewDisks)
 	}
+	if member != "missing" {
+		var rest []btrfsDevice
+		for _, m := range array.Members {
+			if m.State != "missing" && m.Name != member {
+				rest = append(rest, btrfsDevice{DevID: m.Slot, Size: m.Size})
+			}
+		}
+		// a tenth kept free: Btrfs needs room of its own to move the chunks
+		if room := mirrorRoom(rest); array.Used > 0 && room-room/10 < array.Used {
+			return ErrRAIDNoRoom
+		}
+	}
 	if err := ensureBtrfsProgs(); err != nil {
 		return err
 	}
@@ -243,10 +272,18 @@ func RemoveBtrfsDisk(array RAIDArray, member string) error {
 	mount := array.Path
 	btrfsGo(func() {
 		if err := raidRun("btrfs", "device", "remove", target, mount); err != nil {
-			logger.Error("error when taking a disk out of a Btrfs mirror", zap.Error(err), zap.String("mount", mount), zap.String("disk", target))
+			keepBtrfsError(uuid, fmt.Sprintf("taking %s out did not end: %v", strings.TrimPrefix(target, "/dev/"), err))
 			return
 		}
-		if err := updateBtrfsState(uuid, func(m *btrfsMirror) { delete(m.Devices, devid); delete(m.Baseline, devid) }); err != nil {
+		if err := updateBtrfsState(uuid, func(m *btrfsMirror) {
+			delete(m.Devices, devid)
+			delete(m.Baseline, devid)
+			m.LastError = ""
+			// the missing disk taken out: what is left is whole
+			if target == "missing" {
+				m.Degraded = false
+			}
+		}); err != nil {
 			logger.Error("error when forgetting a disk taken out", zap.Error(err), zap.String("mirror", uuid))
 		}
 	})

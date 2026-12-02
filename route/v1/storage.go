@@ -319,6 +319,10 @@ func PutFormatStorage(ctx echo.Context) error {
 	if service.SnapRAIDUses(diskInfo.MountPoint) {
 		return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.SERVICE_ERROR, Message: service.ErrStorageInSnapRAID.Error()})
 	}
+	// one disk of a Btrfs mirror formatted alone: the mirror would lose it and say so for ever; the mirror is deleted whole, from its RAID
+	if diskInfo.FsType == "btrfs" && service.InBtrfsMirror(diskInfo.UUID) {
+		return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.SERVICE_ERROR, Message: service.ErrBtrfsMember.Error()})
+	}
 	if err := service.EraseRefusal(path, diskInfo, true); err != nil { // before anything is unmounted or erased
 		status := http.StatusConflict
 		if errors.Is(err, service.ErrNotABlockDevice) {

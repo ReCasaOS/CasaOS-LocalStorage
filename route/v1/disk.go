@@ -246,7 +246,7 @@ func raidAnswer(ctx echo.Context, err error) error {
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrRAIDWhole), errors.Is(err, service.ErrRAIDNotRunning), errors.Is(err, service.ErrNoMDADM), errors.Is(err, service.ErrRAIDNotSettled),
 		errors.Is(err, service.ErrRAIDSystem), errors.Is(err, service.ErrRAIDPooled), errors.Is(err, service.ErrRAIDLayered), errors.Is(err, service.ErrRAIDInUse),
-		errors.Is(err, service.ErrNoBtrfsProgs), errors.Is(err, service.ErrRAIDNotManaged):
+		errors.Is(err, service.ErrNoBtrfsProgs), errors.Is(err, service.ErrRAIDNotManaged), errors.Is(err, service.ErrRAIDNoRoom):
 		status = http.StatusConflict
 	}
 	return ctx.JSON(status, model.Result{Success: common_err.SERVICE_ERROR, Message: err.Error(), Data: err.Error()})

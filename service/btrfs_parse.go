@@ -22,6 +22,7 @@ type btrfsFS struct {
 	Label   string
 	Devices []btrfsDevice // by devid
 	Missing int
+	Used    int64 // FS bytes used: what is kept, before its copies
 }
 
 // btrfsProgress is a scrub, a replace or a balance as its status command tells it. Percent is -1 when the tool does not say.
@@ -36,7 +37,7 @@ type btrfsProgress struct {
 
 var (
 	btrfsLabelLine  = regexp.MustCompile(`^Label:\s+(?:'(.*)'|none)\s+uuid:\s+(\S+)`)
-	btrfsTotalLine  = regexp.MustCompile(`^\s*Total devices\s+(\d+)`)
+	btrfsTotalLine  = regexp.MustCompile(`^\s*Total devices\s+(\d+)(?:\s+FS bytes used\s+(\d+))?`)
 	btrfsDevidLine  = regexp.MustCompile(`^\s*devid\s+(\d+)\s+size\s+(\d+)\s+used\s+\d+\s+path\s*(.*)$`)
 	btrfsStatsLine  = regexp.MustCompile(`^\[(?:devid:(\d+)|([^\]]+))\]\.\w+\s+(\d+)`)
 	btrfsDfLine     = regexp.MustCompile(`^(Data|Metadata|System|Data\+Metadata),\s*([A-Za-z0-9]+):`)
@@ -88,6 +89,7 @@ func parseBtrfsShow(out string) []btrfsFS {
 		}
 		if m := btrfsTotalLine.FindStringSubmatch(line); m != nil {
 			total, _ = strconv.Atoi(m[1])
+			cur.Used, _ = strconv.ParseInt(m[2], 10, 64)
 			continue
 		}
 		if m := btrfsDevidLine.FindStringSubmatch(line); m != nil {

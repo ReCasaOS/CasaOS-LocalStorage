@@ -4,6 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -81,7 +83,12 @@ var eraseBox = map[string]model1.LSBLKModel{
 	"/dev/sdg1": part("/dev/sdg1", "ext4", "/home"),
 	// a logical volume with nothing on it
 	"/dev/mapper/vg-free": {Path: "/dev/mapper/vg-free", Name: "vg-free", Type: "lvm"},
+	// a disk of a Btrfs mirror ReCasaOS made (eraseMirror), whose storage it carries
+	"/dev/sdi1": {Path: "/dev/sdi1", Name: "sdi1", Type: "part", FsType: "btrfs", UUID: eraseMirror, MountPoint: "/media/Mirror"},
 }
+
+// the UUID of the Btrfs mirror kept in btrfs.json while a test runs
+const eraseMirror = "f7820445-47bc-4dfb-84a1-893dabcb1598"
 
 // what a route answered, and what it had done to the disks by then; merged are the mount
 // points the merged storage is made of
@@ -89,7 +96,10 @@ func erase(t *testing.T, handler echo.HandlerFunc, method, body string, merged .
 	t.Helper()
 	logger.LogInitConsoleOnly()
 	saved, taken := config.AppInfo.DBPath, raidTakenMounts
-	config.AppInfo.DBPath = t.TempDir() // no SnapRAID here
+	config.AppInfo.DBPath = t.TempDir() // no SnapRAID here, one Btrfs mirror
+	if err := os.WriteFile(filepath.Join(config.AppInfo.DBPath, "btrfs.json"), []byte(`{"`+eraseMirror+`": {"uuid": "`+eraseMirror+`", "profile": "raid1"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	raidTakenMounts = func() []string { return merged }
 	t.Cleanup(func() { config.AppInfo.DBPath, raidTakenMounts = saved, taken })
 	did := []string{}
@@ -170,6 +180,11 @@ func TestFormattingAStorageDoesNotEraseWhatIsNotOne(t *testing.T) {
 		if len(did) == 0 || did[0] != "unmount "+path {
 			t.Errorf("the storage %s: %d %s, after %v; want it unmounted to be formatted", path, code, body, did)
 		}
+	}
+
+	// a disk of a Btrfs mirror is not formatted alone: the mirror would lose it and say it lost a disk for ever
+	if code, body, did := erase(t, PutFormatStorage, http.MethodPut, `{"path":"/dev/sdi1","volume":""}`); code != http.StatusConflict || len(did) != 0 {
+		t.Errorf("a disk of a Btrfs mirror: %d %s, after %v; want 409 and nothing done", code, body, did)
 	}
 
 	// unless the merged storage is made of it

@@ -118,10 +118,10 @@ func TestAMirrorNotMountedIsInactive(t *testing.T) {
 func TestADiskThatCameBackKeepsTheMirrorDegraded(t *testing.T) {
 	fs, r := healthyReading(t)
 	st := ours()
-	st.Returned = true
+	st.Degraded = true
 	a := btrfsArray(fs, r, st)
 	assert.Equal(t, "degraded", a.State)
-	assert.Assert(t, strings.Contains(a.Reason, "came back"))
+	assert.Assert(t, strings.Contains(a.Reason, "resync"))
 }
 
 func TestMDArraysSayTheirEngine(t *testing.T) {
@@ -137,7 +137,7 @@ func TestMDArraysSayTheirEngine(t *testing.T) {
 func btrfsFake(t *testing.T, show string, mounted map[string]string) *[]string {
 	t.Helper()
 	var ran []string
-	savedOut, savedHas, savedMount := btrfsOutput, hasBtrfs, btrfsMountOf
+	savedOut, savedHas, savedMounts := btrfsOutput, hasBtrfs, btrfsMounts
 	btrfsOutput = func(name string, args ...string) (string, error) {
 		line := strings.Join(append([]string{name}, args...), " ")
 		ran = append(ran, line)
@@ -158,8 +158,14 @@ func btrfsFake(t *testing.T, show string, mounted map[string]string) *[]string {
 		return "", nil
 	}
 	hasBtrfs = func() bool { return true }
-	btrfsMountOf = func(fs btrfsFS) string { return mounted[fs.UUID] }
-	t.Cleanup(func() { btrfsOutput, hasBtrfs, btrfsMountOf = savedOut, savedHas, savedMount })
+	btrfsMounts = func() []string {
+		var mounts []string
+		for _, m := range mounted {
+			mounts = append(mounts, m)
+		}
+		return mounts
+	}
+	t.Cleanup(func() { btrfsOutput, hasBtrfs, btrfsMounts = savedOut, savedHas, savedMounts })
 	return &ran
 }
 
@@ -197,8 +203,8 @@ func TestOurMirrorIsListedEvenUnmounted(t *testing.T) {
 	arrays := BtrfsArrays()
 	assert.Assert(t, is.Len(arrays, 1))
 	assert.Equal(t, "inactive", arrays[0].State)
-	// nothing is asked of a filesystem that is not mounted but its listing
-	assert.Assert(t, is.Len(*ran, 1))
+	// nothing is asked of a filesystem that is not mounted
+	assert.Assert(t, is.Len(*ran, 0))
 }
 
 func TestWithoutBtrfsProgsNothingIsRun(t *testing.T) {

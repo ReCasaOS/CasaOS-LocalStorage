@@ -45,6 +45,10 @@ type RAIDArray struct {
 	// ScrubHour and LastScrub are the monthly scrub of a Btrfs mirror ReCasaOS made: its hour (0 to 23) and when it last ran; absent otherwise.
 	ScrubHour *int       `json:"scrub_hour,omitempty"`
 	LastScrub *time.Time `json:"last_scrub,omitempty"`
+	// ScrubErrors and ScrubUncorrectable are what that scrub found; Used is the bytes a Btrfs mirror holds (each kept twice).
+	ScrubErrors        *int64 `json:"scrub_errors,omitempty"`
+	ScrubUncorrectable *int64 `json:"scrub_uncorrectable,omitempty"`
+	Used               int64  `json:"used,omitempty"`
 }
 
 // RAIDMember is a device of an array.
@@ -57,6 +61,10 @@ type RAIDMember struct {
 	Slot int `json:"slot"`
 	// Errors is the sum of a Btrfs device's error counters (btrfs device stats); 0 for md.
 	Errors int64 `json:"errors"`
+	// Model and Serial name a missing Btrfs disk as it was when it joined, its disk name being the one it had then; Size is a Btrfs device's bytes.
+	Model  string `json:"model,omitempty"`
+	Serial string `json:"serial,omitempty"`
+	Size   int64  `json:"size,omitempty"`
 }
 
 // RAIDArrays lists the md arrays under the sysfs at sys ("/sys"), by name.
