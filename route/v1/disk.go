@@ -242,10 +242,11 @@ func raidAnswer(ctx echo.Context, err error) error {
 		status = http.StatusNotFound
 	case errors.Is(err, service.ErrRAIDDiskNotFree), errors.Is(err, service.ErrRAIDDiskTooSmall), errors.Is(err, service.ErrRAIDNotFaulty),
 		errors.Is(err, service.ErrRAIDLevel), errors.Is(err, service.ErrRAIDTooFewDisks), errors.Is(err, service.ErrRAIDSameDisk), errors.Is(err, service.ErrRAIDConsent),
-		errors.Is(err, service.ErrRAIDNotMirror), errors.Is(err, service.ErrRAIDNotMember), errors.Is(err, service.ErrRAIDFilesystem):
+		errors.Is(err, service.ErrRAIDNotMirror), errors.Is(err, service.ErrRAIDNotMember), errors.Is(err, service.ErrRAIDFilesystem), errors.Is(err, service.ErrRAIDEngine):
 		status = http.StatusBadRequest
 	case errors.Is(err, service.ErrRAIDWhole), errors.Is(err, service.ErrRAIDNotRunning), errors.Is(err, service.ErrNoMDADM), errors.Is(err, service.ErrRAIDNotSettled),
-		errors.Is(err, service.ErrRAIDSystem), errors.Is(err, service.ErrRAIDPooled), errors.Is(err, service.ErrRAIDLayered), errors.Is(err, service.ErrRAIDInUse):
+		errors.Is(err, service.ErrRAIDSystem), errors.Is(err, service.ErrRAIDPooled), errors.Is(err, service.ErrRAIDLayered), errors.Is(err, service.ErrRAIDInUse),
+		errors.Is(err, service.ErrNoBtrfsProgs):
 		status = http.StatusConflict
 	}
 	return ctx.JSON(status, model.Result{Success: common_err.SERVICE_ERROR, Message: err.Error(), Data: err.Error()})
@@ -369,6 +370,8 @@ func PostRAIDArray(ctx echo.Context) error {
 		Level   string   `json:"level"`
 		Disks   []string `json:"disks"`
 		Confirm string   `json:"confirm"`
+		// Engine is md (mdadm, the default) or btrfs (a Btrfs mirror: raid1 only)
+		Engine string `json:"engine"`
 		// AcceptDataLoss is what a RAID 0 asks for in addition: it has no protection
 		AcceptDataLoss bool `json:"accept_data_loss"`
 	}
@@ -378,8 +381,17 @@ func PostRAIDArray(ctx echo.Context) error {
 	if len(request.Name) > storageLabelMaxLength || !storageLabelPattern.MatchString(request.Name) {
 		return ctx.JSON(http.StatusBadRequest, model.Result{Success: common_err.INVALID_PARAMS, Message: "a storage name is letters, digits and underscores, 16 at most", Data: "a storage name is letters, digits and underscores, 16 at most"})
 	}
-	if request.Level == "raid0" && !request.AcceptDataLoss {
-		return raidAnswer(ctx, service.ErrRAIDConsent)
+	switch request.Engine {
+	case "", "md":
+		if request.Level == "raid0" && !request.AcceptDataLoss {
+			return raidAnswer(ctx, service.ErrRAIDConsent)
+		}
+	case "btrfs":
+		if request.Level != "raid1" {
+			return raidAnswer(ctx, service.ErrRAIDLevel)
+		}
+	default:
+		return raidAnswer(ctx, service.ErrRAIDEngine)
 	}
 	for _, path := range request.Disks {
 		if _, ok := diskMap[path]; ok {
@@ -405,6 +417,9 @@ func PostRAIDArray(ctx echo.Context) error {
 		}
 		disks = append(disks, disk)
 	}
+	if request.Engine == "btrfs" {
+		return postBtrfsMirror(ctx, request.Name, disks)
+	}
 	arrayPath, err := service.CreateRAIDArray(service.RAIDArrays("/sys"), request.Level, disks)
 	if err != nil {
 		logger.Error("error when making a RAID array", zap.Error(err), zap.String("level", request.Level), zap.Strings("disks", request.Disks))
@@ -420,6 +435,30 @@ func PostRAIDArray(ctx echo.Context) error {
 	}
 	array, _ := service.RAIDArrayNamed("/sys", strings.TrimPrefix(arrayPath, "/dev/"))
 	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: array})
+}
+
+// postBtrfsMirror makes the Btrfs mirror and mounts it as a storage called name; the mirror carries its filesystem, nothing is formatted after it.
+func postBtrfsMirror(ctx echo.Context, name string, disks []model1.LSBLKModel) error {
+	member, err := service.CreateBtrfsMirror(disks, name)
+	if err != nil {
+		logger.Error("error when making a Btrfs mirror", zap.Error(err), zap.String("name", name))
+		if member == "" {
+			return raidAnswer(ctx, err)
+		}
+		return raidAnswer(ctx, fmt.Errorf("the mirror on %s is made: %w", member, err))
+	}
+	service.MyService.Disk().RemoveLSBLKCache()
+	if !mountStorage(service.MyService.Disk().GetDiskInfo(member), name) {
+		return raidAnswer(ctx, fmt.Errorf("the mirror on %s is made but could not be mounted", member))
+	}
+	for _, a := range service.BtrfsArrays() {
+		for _, m := range a.Members {
+			if "/dev/"+m.Name == member {
+				return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: a})
+			}
+		}
+	}
+	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: member})
 }
 
 // DeleteRAIDDisk takes a failed disk (its member name, sdc1) out of an array.
