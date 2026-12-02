@@ -11,7 +11,12 @@ import (
 // RAIDArray is a Linux software RAID array (md) as the kernel shows it under
 // /sys/block/<name>/md: read only, nothing is asked of mdadm.
 type RAIDArray struct {
-	Name  string `json:"name"`  // md0
+	// Engine is what keeps the array: md (mdadm) or btrfs (a Btrfs mirror). Managed is false for a Btrfs made outside ReCasaOS: it is read, never changed.
+	// Reason says why it is degraded or inactive when the state alone does not.
+	Engine  string `json:"engine"`
+	Managed bool   `json:"managed"`
+	Reason  string `json:"reason,omitempty"`
+	Name    string `json:"name"` // md0
 	Path  string `json:"path"`  // /dev/md0
 	Level string `json:"level"` // raid1, raid5, raid10…
 	// State sums the array up: ok, degraded (members missing or failed),
@@ -44,8 +49,10 @@ type RAIDMember struct {
 	Disk string `json:"disk"` // sdb: the disk it is on
 	// State is active, rebuilding, spare or faulty.
 	State string `json:"state"`
-	// Slot is its place among the array's disks (0, 1, 2…), -1 for a spare.
+	// Slot is its place among the array's disks (0, 1, 2…), -1 for a spare; a Btrfs device's devid.
 	Slot int `json:"slot"`
+	// Errors is the sum of a Btrfs device's error counters (btrfs device stats); 0 for md.
+	Errors int64 `json:"errors"`
 }
 
 // RAIDArrays lists the md arrays under the sysfs at sys ("/sys"), by name.
@@ -59,6 +66,8 @@ func RAIDArrays(sys string) []RAIDArray {
 		}
 		name := filepath.Base(filepath.Dir(mdDir))
 		array := RAIDArray{
+			Engine:  "md",
+			Managed: true,
 			Name:    name,
 			Path:    "/dev/" + name,
 			Level:   level,

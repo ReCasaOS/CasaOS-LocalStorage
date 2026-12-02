@@ -226,10 +226,10 @@ func DeleteDisksUmount(ctx echo.Context) error {
 	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: path})
 }
 
-// GetRAIDArrays lists the software RAID arrays (md) and the state of each, as
+// GetRAIDArrays lists the software RAID arrays (md) and the Btrfs mirrors, and the state of each, as
 // the kernel shows them: read only.
 func GetRAIDArrays(ctx echo.Context) error {
-	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: service.RAIDArrays("/sys")})
+	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: service.AllRAIDArrays("/sys")})
 }
 
 // raidAnswer answers a refused or failed repair: what the person can fix
