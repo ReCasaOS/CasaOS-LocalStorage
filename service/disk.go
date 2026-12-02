@@ -549,6 +549,7 @@ func (d *diskService) CheckSerialDiskMount() []string {
 	if raidMemberWithoutArray(list) {
 		list = d.awaitRAIDArrays(list)
 	}
+	list = d.awaitBtrfsMirrors(list)
 	mountPointMap := make(map[string]string, len(dbList))
 
 	defer d.RemoveLSBLKCache()
@@ -558,6 +559,9 @@ func (d *diskService) CheckSerialDiskMount() []string {
 		logger.Info("previously persisted mount point", zap.Any("volume", v))
 		mountPointMap[v.UUID] = v.MountPoint
 	}
+
+	// the members of a Btrfs mirror all carry its UUID: the mirror is mounted once
+	btrfsDone := btrfsMountedUUIDs(list, mountPointMap)
 
 	for _, currentDisk := range list {
 		output, err := command.ExecEnabledSMART(currentDisk.Path)
@@ -577,6 +581,9 @@ func (d *diskService) CheckSerialDiskMount() []string {
 			if blkChild.MountPoint == m {
 				continue
 			}
+			if blkChild.FsType == "btrfs" && btrfsDone[blkChild.UUID] {
+				continue
+			}
 			logger.Info("trying to re-mount...", zap.String("path", blkChild.Path), zap.String("mount point", m))
 			// mount point check
 			mountPoint := m
@@ -594,7 +601,19 @@ func (d *diskService) CheckSerialDiskMount() []string {
 				logger.Info("mount point already exists, using new mount point", zap.String("path", blkChild.Path), zap.String("mount point", mountPoint))
 			}
 
-			output, mountErr := d.MountDisk(blkChild.Path, mountPoint)
+			var output string
+			var mountErr error
+			if blkChild.FsType == "btrfs" {
+				_, mountErr = mountBtrfs(blkChild.Path, mountPoint, func(path, mountPoint string) error {
+					if out, err := d.MountDisk(path, mountPoint); err != nil {
+						return fmt.Errorf("%w: %s", err, out)
+					}
+					return nil
+				})
+				btrfsDone[blkChild.UUID] = mountErr == nil
+			} else {
+				output, mountErr = d.MountDisk(blkChild.Path, mountPoint)
+			}
 			if mountErr != nil {
 				logger.Error(output, zap.Error(mountErr), zap.String("path", blkChild.Path), zap.String("volume", mountPoint))
 			}

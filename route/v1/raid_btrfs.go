@@ -90,3 +90,20 @@ func raidCheck(ctx echo.Context, do func(service.RAIDArray) error) error {
 	array, _ = service.RAIDArrayNamed("/sys", array.Name)
 	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: array})
 }
+
+// PostRAIDResync brings the Btrfs mirror :name back to two copies of everything once all its disks are there: a scrub then a balance, in the background. It
+// answers 409 for a whole mirror and 400 while a disk is still missing.
+func PostRAIDResync(ctx echo.Context) error {
+	array, err := service.RAIDArrayNamed("/sys", ctx.Param("name"))
+	if err != nil {
+		return raidAnswer(ctx, err)
+	}
+	if array.Engine != "btrfs" {
+		return raidAnswer(ctx, service.ErrRAIDEngine)
+	}
+	if err := service.ResyncBtrfsMirror(array); err != nil {
+		logger.Error("error when resyncing a Btrfs mirror", zap.Error(err), zap.String("mirror", array.Name))
+		return raidAnswer(ctx, err)
+	}
+	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: array})
+}

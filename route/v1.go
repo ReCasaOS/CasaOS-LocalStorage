@@ -75,6 +75,7 @@ func InitV1Router() http.Handler {
 			v1DisksGroup.DELETE("/raid/:name", v1.DeleteRAIDArray)
 			v1DisksGroup.POST("/raid/:name/check", v1.PostRAIDCheck)
 			v1DisksGroup.DELETE("/raid/:name/check", v1.DeleteRAIDCheck)
+			v1DisksGroup.POST("/raid/:name/resync", v1.PostRAIDResync)
 			v1DisksGroup.GET("/snapraid", v1.GetSnapRAID)
 			v1DisksGroup.PUT("/snapraid", v1.PutSnapRAID)
 			v1DisksGroup.DELETE("/snapraid", v1.DeleteSnapRAID)

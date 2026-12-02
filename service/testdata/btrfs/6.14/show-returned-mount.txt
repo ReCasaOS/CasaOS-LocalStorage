@@ -1,0 +1,4 @@
+Label: none  uuid: 49b8d761-3195-4799-b2be-d0dd54df6135
+	Total devices 2 FS bytes used 105119744
+	devid    1 size 1153433600 used 239075328 path /dev/loop2
+	devid    2 size 1153433600 used 239075328 path /dev/loop3
