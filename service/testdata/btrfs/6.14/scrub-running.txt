@@ -1,0 +1,8 @@
+UUID:             0d2ddae0-3ff8-4477-bd55-8122ed1f9efe
+	no stats available
+Time left:        0:00:00
+ETA:              Wed Dec  2 22:10:34 2026
+Total to scrub:   5.28GiB
+Bytes scrubbed:   0.00B  (0.00%)
+Rate:             0.00B/s
+Error summary:    no errors found

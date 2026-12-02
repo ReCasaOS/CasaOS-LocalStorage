@@ -1,0 +1,2 @@
+Balance on '/mnt/d' is running
+0 out of about 8 chunks balanced (1 considered), 100% left

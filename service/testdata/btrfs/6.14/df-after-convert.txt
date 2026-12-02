@@ -1,0 +1,4 @@
+Data, RAID1: total=782.00MiB, used=750.00MiB
+System, RAID1: total=40.00MiB, used=16.00KiB
+Metadata, RAID1: total=257.00MiB, used=912.00KiB
+GlobalReserve, single: total=5.50MiB, used=0.00B

@@ -1,0 +1,4 @@
+Label: 'Data'  uuid: f7820445-47bc-4dfb-84a1-893dabcb1598
+	Total devices 2 FS bytes used 210075648
+	devid    1 size 1153433600 used 473956352 path /dev/loop2
+	devid    2 size 1153433600 used 473956352 path /dev/loop3
