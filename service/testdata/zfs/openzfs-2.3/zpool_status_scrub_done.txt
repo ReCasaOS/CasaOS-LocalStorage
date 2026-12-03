@@ -1,0 +1,13 @@
+  pool: tank
+ state: ONLINE
+  scan: scrub repaired 0B in 00:00:03 with 0 errors on Thu Dec  3 11:06:08 2026
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank        ONLINE       0     0     0
+	  raidz1-0  ONLINE       0     0     0
+	    /vd/r1  ONLINE       0     0     0
+	    /vd/r2  ONLINE       0     0     0
+	    /vd/r3  ONLINE       0     0     0
+
+errors: No known data errors

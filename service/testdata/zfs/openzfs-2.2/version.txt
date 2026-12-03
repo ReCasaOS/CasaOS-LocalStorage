@@ -1,0 +1,4 @@
+zfs-2.2.2-0ubuntu9.5
+zfs-kmod-2.2.2-0ubuntu9.5
+6.8.0-147-generic
+PRETTY_NAME="Ubuntu 24.04.5 LTS"

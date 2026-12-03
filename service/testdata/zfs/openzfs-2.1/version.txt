@@ -1,0 +1,4 @@
+zfs-2.1.5-1ubuntu6~22.04.7
+zfs-kmod-2.1.5-1ubuntu6~22.04.7
+5.15.0-203-generic
+PRETTY_NAME="Ubuntu 22.04.5 LTS"

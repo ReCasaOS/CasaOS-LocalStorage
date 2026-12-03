@@ -1,0 +1,21 @@
+  pool: tank
+ state: DEGRADED
+  scan: resilvered 286M in 00:00:09 with 0 errors on Thu Dec  3 11:02:03 2026
+config:
+
+	NAME             STATE     READ WRITE CKSUM
+	tank             DEGRADED     0     0     0
+	  raidz1-0       DEGRADED     0     0     0
+	    /vd/r1       ONLINE       0     0     0
+	    replacing-1  DEGRADED     0     0     0
+	      /vd/r2     OFFLINE      0     0     0
+	      /vd/r4     ONLINE       0     0     0
+	    /vd/r3       ONLINE       0     0     0
+	logs	
+	  /vd/l1         ONLINE       0     0     0
+	cache
+	  /vd/c1         ONLINE       0     0     0
+	spares
+	  /vd/s1         AVAIL   
+
+errors: No known data errors

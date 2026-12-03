@@ -1,0 +1,26 @@
+  pool: tank
+ state: DEGRADED
+status: One or more devices is currently being resilvered.  The pool will
+	continue to function, possibly in a degraded state.
+action: Wait for the resilver to complete.
+  scan: resilver in progress since Thu Dec  3 11:06:08 2026
+	842M / 842M scanned, 3.81M / 842M issued at 3.81M/s
+	1.14M resilvered, 0.45% done, no estimated completion time
+config:
+
+	NAME             STATE     READ WRITE CKSUM
+	tank             DEGRADED     0     0     0
+	  raidz1-0       DEGRADED     0     0     0
+	    /vd/r1       ONLINE       0     0     0
+	    replacing-1  DEGRADED     0     0     0
+	      /vd/r2     OFFLINE      0     0     0
+	      /vd/r4     ONLINE       0     0     0  (resilvering)
+	    /vd/r3       ONLINE       0     0     0
+	logs	
+	  /vd/l1         ONLINE       0     0     0
+	cache
+	  /vd/c1         ONLINE       0     0     0
+	spares
+	  /vd/s1         AVAIL   
+
+errors: No known data errors

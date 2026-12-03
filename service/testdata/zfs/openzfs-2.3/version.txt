@@ -1,0 +1,4 @@
+zfs-2.3.9-0+deb13u1
+zfs-kmod-2.3.9-0+deb13u1
+6.12.118+deb13-cloud-amd64
+PRETTY_NAME="Debian GNU/Linux 13 (trixie)"
