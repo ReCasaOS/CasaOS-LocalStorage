@@ -1,0 +1,11 @@
+[/dev/loop8].write_io_errs    0
+[/dev/loop8].read_io_errs     0
+[/dev/loop8].flush_io_errs    0
+[/dev/loop8].corruption_errs  0
+[/dev/loop8].generation_errs  0
+[/dev/loop9].write_io_errs    0
+[/dev/loop9].read_io_errs     0
+[/dev/loop9].flush_io_errs    0
+[/dev/loop9].corruption_errs  12800
+[/dev/loop9].generation_errs  0
+

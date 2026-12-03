@@ -120,3 +120,24 @@ func TestAnArrayWaitsForADiskAnotherCallIsWorkingOn(t *testing.T) {
 		t.Errorf("the other call's guard was let go: %v", diskMap)
 	}
 }
+
+func TestABtrfsMirrorIsRAID1OnTwoDisksOrMore(t *testing.T) {
+	free := func(name string) model1.LSBLKModel {
+		return model1.LSBLKModel{Name: name, Path: "/dev/" + name, Type: "disk", Tran: "sata", Size: 2000}
+	}
+	useStubDisk(t, raidStubDisk{stubDisk{blk: []model1.LSBLKModel{free("sdb"), free("sdc")}}})
+	for name, body := range map[string]string{
+		"a Btrfs RAID 5":     `{"name": "pool", "engine": "btrfs", "level": "raid5", "disks": ["/dev/sdb", "/dev/sdc"], "confirm": "pool"}`,
+		"a Btrfs RAID 0":     `{"name": "pool", "engine": "btrfs", "level": "raid0", "accept_data_loss": true, "disks": ["/dev/sdb", "/dev/sdc"], "confirm": "pool"}`,
+		"one disk":           `{"name": "pool", "engine": "btrfs", "level": "raid1", "disks": ["/dev/sdb"], "confirm": "pool"}`,
+		"a disk named twice": `{"name": "pool", "engine": "btrfs", "level": "raid1", "disks": ["/dev/sdb", "/dev/sdb"], "confirm": "pool"}`,
+		"another engine":     `{"name": "pool", "engine": "zfs", "level": "raid1", "disks": ["/dev/sdb", "/dev/sdc"], "confirm": "pool"}`,
+	} {
+		if code, _ := postRAIDArray(t, body); code != http.StatusBadRequest {
+			t.Errorf("%s: status %d, want 400", name, code)
+		}
+		if len(diskMap) != 0 {
+			t.Errorf("%s: disks still guarded: %v", name, diskMap)
+		}
+	}
+}

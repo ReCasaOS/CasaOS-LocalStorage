@@ -76,7 +76,12 @@ var raidInstall = func(pkg string) error {
 
 // RAIDArrayNamed is the array called name (md0), as RAIDArrays reads it.
 func RAIDArrayNamed(sys, name string) (RAIDArray, error) {
-	for _, a := range RAIDArrays(sys) {
+	arrays := RAIDArrays(sys)
+	// only a btrfs- name asks btrfs: an md one is found as before
+	if strings.HasPrefix(name, "btrfs-") {
+		arrays = BtrfsArrays()
+	}
+	for _, a := range arrays {
 		if a.Name == name {
 			return a, nil
 		}

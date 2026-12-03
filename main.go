@@ -187,6 +187,13 @@ func main() {
 	if _, err := crontab.AddFunc("0 0 * * * *", func() { service.RunSnapRAIDSchedule(time.Now()) }); err != nil {
 		logger.Error("crontab add func error", zap.Error(err))
 	}
+	// the monthly scrub of each Btrfs mirror, at its hour
+	if _, err := crontab.AddFunc("0 0 * * * *", func() { service.RunBtrfsSchedule(time.Now()) }); err != nil {
+		logger.Error("crontab add func error", zap.Error(err))
+	}
+
+	// a Btrfs mirror whole again that ran degraded, or has chunks of one copy, is resynced now
+	go service.ResyncBtrfsMirrorsThatNeedIt()
 
 	// the sleep of idle hard disks, when it is on: each minute looks at what each disk did (CasaOS#213)
 	if _, err := crontab.AddFunc("@every 1m", func() { service.RunSpindown(time.Now()) }); err != nil {

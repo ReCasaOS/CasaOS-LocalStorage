@@ -1,0 +1,1 @@
+/dev/loop2 /mnt/d btrfs rw,relatime,degraded,ssd,space_cache=v2,subvolid=5,subvol=/ 0 0

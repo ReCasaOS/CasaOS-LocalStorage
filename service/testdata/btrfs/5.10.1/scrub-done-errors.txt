@@ -1,0 +1,10 @@
+UUID:             8f8e9c00-6548-44f2-914d-7be1cf98c86d
+Scrub started:    Wed Dec  2 21:44:15 2026
+Status:           finished
+Duration:         0:00:00
+Total to scrub:   401.03MiB
+Rate:             0.00B/s
+Error summary:    csum=12800
+  Corrected:      12800
+  Uncorrectable:  0
+  Unverified:     0
