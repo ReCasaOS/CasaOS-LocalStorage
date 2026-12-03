@@ -1,0 +1,16 @@
+  pool: tank
+ state: ONLINE
+  scan: scrub paused since Thu Dec  3 11:01:47 2026
+	scrub started on Thu Dec  3 11:01:46 2026
+	842M / 842M scanned, 330M / 842M issued
+	0B repaired, 39.26% done
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	tank        ONLINE       0     0     0
+	  raidz1-0  ONLINE       0     0     0
+	    /vd/r1  ONLINE       0     0     0
+	    /vd/r2  ONLINE       0     0     0
+	    /vd/r3  ONLINE       0     0     0
+
+errors: No known data errors

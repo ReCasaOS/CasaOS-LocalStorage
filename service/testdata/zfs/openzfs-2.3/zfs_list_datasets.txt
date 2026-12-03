@@ -1,0 +1,5 @@
+mir	filesystem	112128	872303104	24576	0	/mir	yes	0	-
+tank	filesystem	696628748	1135757812	31372	0	/tank	yes	0	-
+tank/data	filesystem	587487076	1135757812	587467980	19096	/tank/data	yes	0	-
+tank/secret	filesystem	107756	209607444	107756	0	/tank/secret	no	209715200	unavailable
+tank/vol	volume	108789760	1244531204	16368	0	-	-	-	-

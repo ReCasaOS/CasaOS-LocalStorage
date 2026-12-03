@@ -1,0 +1,11 @@
+  pool: mir
+ state: ONLINE
+config:
+
+	NAME        STATE     READ WRITE CKSUM
+	mir         ONLINE       0     0     0
+	  mirror-0  ONLINE       0     0     0
+	    /vd/m1  ONLINE       0     0     0
+	    /vd/m2  ONLINE       0     0     0
+
+errors: No known data errors

@@ -366,23 +366,64 @@ func ZFSSnapshotsOf(dataset string) (ZFSSnapshots, error) {
 	return list, nil
 }
 
-// ZFSIO reads the counters of every pool under the kstat folder at proc ("/proc/spl/kstat/zfs"). No command is run; a pool with no such file is left out.
+// ZFSIO reads the counters of every pool under the kstat folder at proc ("/proc/spl/kstat/zfs"). No command is run; a pool with no counters is left out.
 func ZFSIO(proc string) []ZFSPoolIO {
-	files, _ := filepath.Glob(filepath.Join(proc, "*", "io"))
-	sort.Strings(files)
+	dirs, _ := filepath.Glob(filepath.Join(proc, "*"))
+	sort.Strings(dirs)
 	now := zfsNow().UnixMilli()
 	list := []ZFSPoolIO{}
+	for _, dir := range dirs {
+		if io, ok := zfsPoolIO(dir); ok {
+			io.Pool, io.At = filepath.Base(dir), now
+			list = append(list, io)
+		}
+	}
+	return list
+}
+
+// zfsPoolIO reads <pool>/io where there is one (before OpenZFS 2.1); 2.1 and later have none, and the pool's counters are the sum of its datasets',
+// objset-0x<id>. The volumes of a pool have no objset counters.
+func zfsPoolIO(dir string) (ZFSPoolIO, bool) {
+	if data, err := os.ReadFile(filepath.Join(dir, "io")); err == nil {
+		return parseZfsKstatIO(string(data))
+	}
+	files, _ := filepath.Glob(filepath.Join(dir, "objset-*"))
+	sum, found := ZFSPoolIO{}, false
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			continue
 		}
-		if io, ok := parseZfsKstatIO(string(data)); ok {
-			io.Pool, io.At = filepath.Base(filepath.Dir(file)), now
-			list = append(list, io)
+		if io, ok := parseZfsObjset(string(data)); ok {
+			sum.ReadBytes += io.ReadBytes
+			sum.WriteBytes += io.WriteBytes
+			sum.ReadOps += io.ReadOps
+			sum.WriteOps += io.WriteOps
+			found = true
 		}
 	}
-	return list
+	return sum, found
+}
+
+// parseZfsObjset reads /proc/spl/kstat/zfs/<pool>/objset-0x<id>: a header line, then one "name type data" row per counter.
+func parseZfsObjset(text string) (ZFSPoolIO, bool) {
+	values := map[string]int64{}
+	for _, line := range strings.Split(text, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) != 3 {
+			continue
+		}
+		switch fields[0] {
+		case "nread", "nwritten", "reads", "writes":
+			if v, err := strconv.ParseInt(fields[2], 10, 64); err == nil {
+				values[fields[0]] = v
+			}
+		}
+	}
+	if len(values) != 4 {
+		return ZFSPoolIO{}, false
+	}
+	return ZFSPoolIO{ReadBytes: values["nread"], WriteBytes: values["nwritten"], ReadOps: values["reads"], WriteOps: values["writes"]}, true
 }
 
 // --- parsers: text in, values out, nothing is run ---
@@ -453,7 +494,7 @@ func parseZfsSnapshots(text string) []ZFSSnapshot {
 	return snapshots
 }
 
-// parseZfsKstatIO reads /proc/spl/kstat/zfs/<pool>/io: a header line, a line of column names, a line of values.
+// parseZfsKstatIO reads /proc/spl/kstat/zfs/<pool>/io (OpenZFS before 2.1): a header line, a line of column names, a line of values.
 func parseZfsKstatIO(text string) (ZFSPoolIO, bool) {
 	lines := strings.Split(text, "\n")
 	for i, line := range lines {
