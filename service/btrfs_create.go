@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"regexp"
 
 	"github.com/ReCasaOS/CasaOS-LocalStorage/model"
@@ -12,8 +14,9 @@ import (
 // so that the start of the box finds the mirror among the partitions it mounts again.
 
 var (
-	ErrNoBtrfsProgs = errors.New("btrfs-progs is not installed and could not be installed (sudo apt install btrfs-progs)")
-	ErrRAIDEngine   = errors.New("the engine of an array is md or btrfs")
+	ErrNoBtrfsProgs  = errors.New("btrfs-progs is not installed and could not be installed")
+	ErrNoBtrfsKernel = errors.New("the kernel of this system has no Btrfs")
+	ErrRAIDEngine    = errors.New("the engine of an array is md or btrfs")
 )
 
 // btrfsScrubHourDefault is the hour of a new mirror's monthly scrub: the hour of the SnapRAID sync when the box has one, else 3 in the night.
@@ -24,7 +27,16 @@ var btrfsScrubHourDefault = func() int {
 	return snapraidDefaultHour
 }
 
-// ensureBtrfsProgs installs btrfs-progs with apt when the box lacks it, as ensureMDADM does for mdadm.
+// hasBtrfsKernel says whether the kernel can do Btrfs (AlmaLinux 9's cannot), a var for the tests. It does not need root: /sys/fs/btrfs exists when Btrfs is
+// loaded, and modprobe -n only pretends to load the module.
+var hasBtrfsKernel = func() bool {
+	if _, err := os.Stat("/sys/fs/btrfs"); err == nil {
+		return true
+	}
+	return exec.Command("modprobe", "-n", "btrfs").Run() == nil
+}
+
+// ensureBtrfsProgs installs btrfs-progs with the package manager of the box when it lacks it, as ensureMDADM does for mdadm.
 func ensureBtrfsProgs() error {
 	if hasBtrfs() {
 		return nil
@@ -74,6 +86,9 @@ func CreateBtrfsMirror(disks []model.LSBLKModel, label string) (string, error) {
 			return "", ErrRAIDSameDisk
 		}
 		seen[d.Path] = true
+	}
+	if !hasBtrfsKernel() {
+		return "", ErrNoBtrfsKernel
 	}
 	if err := ensureBtrfsProgs(); err != nil {
 		return "", err

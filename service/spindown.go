@@ -27,7 +27,7 @@ import (
 // the same when sdb becomes sdc after a reboot.
 
 var (
-	ErrNoHDParm        = errors.New("hdparm is not installed and could not be installed (sudo apt install hdparm)")
+	ErrNoHDParm        = errors.New("hdparm is not installed and could not be installed")
 	ErrSpindownMinutes = errors.New("the time before a disk sleeps is one of 15, 30, 60, 120 or 180 minutes (0 for a disk that never sleeps)")
 	ErrSpindownDisk    = errors.New("a disk is named by its name under /dev/disk/by-id, at most 64 of them")
 )
