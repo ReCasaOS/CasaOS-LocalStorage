@@ -124,3 +124,26 @@ func TestTheMirrorIsRemembered(t *testing.T) {
 	}, m.Devices)
 	assert.DeepEqual(t, map[int]int64{1: 0, 2: 0}, m.Baseline)
 }
+
+func TestTheKernelIsSaidToLackBtrfsOnlyOnEvidence(t *testing.T) {
+	saved := btrfsKernelFacts
+	t.Cleanup(func() { btrfsKernelFacts = saved })
+	for name, c := range map[string]struct {
+		sysfs    bool
+		modprobe string
+		dryRun   bool
+		want     bool
+	}{
+		"sysfs present":                     {true, "", false, true},
+		"no sysfs, no modprobe anywhere":    {false, "", false, true},
+		"no sysfs, modprobe, dry run fails": {false, "/sbin/modprobe", false, false},
+		"no sysfs, modprobe, dry run works": {false, "/sbin/modprobe", true, true},
+	} {
+		btrfsKernelFacts.sysfs = func() bool { return c.sysfs }
+		btrfsKernelFacts.modprobe = func() string { return c.modprobe }
+		btrfsKernelFacts.dryRun = func(string) bool { return c.dryRun }
+		if got := kernelHasBtrfs(); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
+}

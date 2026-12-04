@@ -27,14 +27,41 @@ var btrfsScrubHourDefault = func() int {
 	return snapraidDefaultHour
 }
 
-// hasBtrfsKernel says whether the kernel can do Btrfs (AlmaLinux 9's cannot), a var for the tests. It does not need root: /sys/fs/btrfs exists when Btrfs is
-// loaded, and modprobe -n only pretends to load the module.
-var hasBtrfsKernel = func() bool {
-	if _, err := os.Stat("/sys/fs/btrfs"); err == nil {
+// btrfsKernelFacts are what the kernel check looks at, replaced in the tests: whether /sys/fs/btrfs exists, where modprobe is ("" when nowhere), and whether
+// `modprobe -n btrfs` succeeds.
+var btrfsKernelFacts = struct {
+	sysfs    func() bool
+	modprobe func() string
+	dryRun   func(modprobe string) bool
+}{
+	sysfs: func() bool { _, err := os.Stat("/sys/fs/btrfs"); return err == nil },
+	modprobe: func() string {
+		if p, err := lookPath("modprobe"); err == nil {
+			return p
+		}
+		for _, p := range []string{"/usr/sbin/modprobe", "/sbin/modprobe"} {
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
+		return ""
+	},
+	dryRun: func(modprobe string) bool { return exec.Command(modprobe, "-n", "btrfs").Run() == nil },
+}
+
+// kernelHasBtrfs refuses only on evidence that the kernel lacks Btrfs: /sys/fs/btrfs means yes; without it, a modprobe that cannot even pretend to load the
+// module means no; no modprobe to ask means yes (unknown is not absence). It does not need root: modprobe -n only pretends to load the module.
+func kernelHasBtrfs() bool {
+	f := btrfsKernelFacts
+	if f.sysfs() {
 		return true
 	}
-	return exec.Command("modprobe", "-n", "btrfs").Run() == nil
+	modprobe := f.modprobe()
+	return modprobe == "" || f.dryRun(modprobe)
 }
+
+// hasBtrfsKernel says whether the kernel can do Btrfs (AlmaLinux 9's cannot), a var for the tests.
+var hasBtrfsKernel = kernelHasBtrfs
 
 // ensureBtrfsProgs installs btrfs-progs with the package manager of the box when it lacks it, as ensureMDADM does for mdadm.
 func ensureBtrfsProgs() error {
