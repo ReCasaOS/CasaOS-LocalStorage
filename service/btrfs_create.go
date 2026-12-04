@@ -3,6 +3,8 @@ package service
 import (
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"regexp"
 
 	"github.com/ReCasaOS/CasaOS-LocalStorage/model"
@@ -12,8 +14,9 @@ import (
 // so that the start of the box finds the mirror among the partitions it mounts again.
 
 var (
-	ErrNoBtrfsProgs = errors.New("btrfs-progs is not installed and could not be installed (sudo apt install btrfs-progs)")
-	ErrRAIDEngine   = errors.New("the engine of an array is md or btrfs")
+	ErrNoBtrfsProgs  = errors.New("btrfs-progs is not installed and could not be installed")
+	ErrNoBtrfsKernel = errors.New("the kernel of this system has no Btrfs")
+	ErrRAIDEngine    = errors.New("the engine of an array is md or btrfs")
 )
 
 // btrfsScrubHourDefault is the hour of a new mirror's monthly scrub: the hour of the SnapRAID sync when the box has one, else 3 in the night.
@@ -24,7 +27,43 @@ var btrfsScrubHourDefault = func() int {
 	return snapraidDefaultHour
 }
 
-// ensureBtrfsProgs installs btrfs-progs with apt when the box lacks it, as ensureMDADM does for mdadm.
+// btrfsKernelFacts are what the kernel check looks at, replaced in the tests: whether /sys/fs/btrfs exists, where modprobe is ("" when nowhere), and whether
+// `modprobe -n btrfs` succeeds.
+var btrfsKernelFacts = struct {
+	sysfs    func() bool
+	modprobe func() string
+	dryRun   func(modprobe string) bool
+}{
+	sysfs: func() bool { _, err := os.Stat("/sys/fs/btrfs"); return err == nil },
+	modprobe: func() string {
+		if p, err := lookPath("modprobe"); err == nil {
+			return p
+		}
+		for _, p := range []string{"/usr/sbin/modprobe", "/sbin/modprobe"} {
+			if _, err := os.Stat(p); err == nil {
+				return p
+			}
+		}
+		return ""
+	},
+	dryRun: func(modprobe string) bool { return exec.Command(modprobe, "-n", "btrfs").Run() == nil },
+}
+
+// kernelHasBtrfs refuses only on evidence that the kernel lacks Btrfs: /sys/fs/btrfs means yes; without it, a modprobe that cannot even pretend to load the
+// module means no; no modprobe to ask means yes (unknown is not absence). It does not need root: modprobe -n only pretends to load the module.
+func kernelHasBtrfs() bool {
+	f := btrfsKernelFacts
+	if f.sysfs() {
+		return true
+	}
+	modprobe := f.modprobe()
+	return modprobe == "" || f.dryRun(modprobe)
+}
+
+// hasBtrfsKernel says whether the kernel can do Btrfs (AlmaLinux 9's cannot), a var for the tests.
+var hasBtrfsKernel = kernelHasBtrfs
+
+// ensureBtrfsProgs installs btrfs-progs with the package manager of the box when it lacks it, as ensureMDADM does for mdadm.
 func ensureBtrfsProgs() error {
 	if hasBtrfs() {
 		return nil
@@ -74,6 +113,9 @@ func CreateBtrfsMirror(disks []model.LSBLKModel, label string) (string, error) {
 			return "", ErrRAIDSameDisk
 		}
 		seen[d.Path] = true
+	}
+	if !hasBtrfsKernel() {
+		return "", ErrNoBtrfsKernel
 	}
 	if err := ensureBtrfsProgs(); err != nil {
 		return "", err

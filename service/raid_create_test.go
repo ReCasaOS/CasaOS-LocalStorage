@@ -88,9 +88,62 @@ func TestNothingIsWipedForAnArrayThatCannotBeMade(t *testing.T) {
 
 const installMDADM = "apt-get install mdadm"
 
+// boxHas makes lookPath find only the named package managers.
+func boxHas(t *testing.T, names ...string) {
+	t.Helper()
+	saved := lookPath
+	lookPath = func(file string) (string, error) {
+		for _, n := range names {
+			if n == file {
+				return "/usr/bin/" + file, nil
+			}
+		}
+		return "", errors.New("not found")
+	}
+	t.Cleanup(func() { lookPath = saved })
+}
+
+func TestDNFInstallsWhereThereIsNoApt(t *testing.T) {
+	boxHas(t, "dnf")
+	cmd, err := packageInstallCommand("mdadm")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"dnf", "install", "-y", "-q", "mdadm"}; !reflect.DeepEqual(cmd.Args, want) {
+		t.Errorf("args %q", cmd.Args)
+	}
+	for _, e := range cmd.Env {
+		if strings.HasPrefix(e, "DEBIAN_FRONTEND=") {
+			t.Error("DEBIAN_FRONTEND is for apt-get only")
+		}
+	}
+}
+
+func TestNoPackageManagerIsAnError(t *testing.T) {
+	boxHas(t)
+	if _, err := packageInstallCommand("mdadm"); !errors.Is(err, ErrNoPackageManager) {
+		t.Errorf("err %v", err)
+	}
+	if err := raidInstall("mdadm"); !errors.Is(err, ErrNoPackageManager) {
+		t.Errorf("raidInstall err %v", err)
+	}
+}
+
+func TestTheMissingPackageErrorsNameNoCommand(t *testing.T) {
+	for _, err := range []error{ErrNoMDADM, ErrNoBtrfsProgs, ErrNoSnapRAID, ErrNoHDParm} {
+		if strings.Contains(err.Error(), "apt") || strings.Contains(err.Error(), "sudo") {
+			t.Errorf("%q names a command", err)
+		}
+	}
+}
+
 // The real command: noninteractive through the environment and not through an argument, which command.ExecuteCommand refuses as a shell assignment.
 func TestTheInstallationOfMDADMIsNoninteractiveWithoutAnAssignmentArgument(t *testing.T) {
-	cmd := aptInstallCommand("mdadm")
+	boxHas(t, "apt-get", "dnf") // apt-get wins when both exist
+	cmd, err := packageInstallCommand("mdadm")
+	if err != nil {
+		t.Fatal(err)
+	}
 	want := []string{"apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "-q", "--no-install-recommends", "mdadm"}
 	if !reflect.DeepEqual(cmd.Args, want) {
 		t.Errorf("args %q", cmd.Args)

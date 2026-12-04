@@ -20,8 +20,9 @@ var (
 func recordBtrfs(t *testing.T, progs bool, fail string) *[]string {
 	t.Helper()
 	ran := recordRuns(t, false, fail)
-	savedHas, savedOut := hasBtrfs, btrfsOutput
+	savedHas, savedOut, savedKernel := hasBtrfs, btrfsOutput, hasBtrfsKernel
 	hasBtrfs = func() bool { return progs }
+	hasBtrfsKernel = func() bool { return true }
 	btrfsOutput = func(name string, args ...string) (string, error) {
 		line := strings.Join(append([]string{name}, args...), " ")
 		*ran = append(*ran, line)
@@ -30,7 +31,7 @@ func recordBtrfs(t *testing.T, progs bool, fail string) *[]string {
 		}
 		return "", nil
 	}
-	t.Cleanup(func() { hasBtrfs, btrfsOutput = savedHas, savedOut })
+	t.Cleanup(func() { hasBtrfs, btrfsOutput, hasBtrfsKernel = savedHas, savedOut, savedKernel })
 	btrfsStateIn(t)
 	return ran
 }
@@ -71,6 +72,14 @@ func TestNoDiskIsWipedWithoutBtrfsProgs(t *testing.T) {
 	_, err := CreateBtrfsMirror([]model.LSBLKModel{mirrorDiskB, mirrorDiskC}, "Data")
 	assert.ErrorIs(t, err, ErrNoBtrfsProgs)
 	assert.DeepEqual(t, []string{"apt-get install btrfs-progs"}, *ran)
+}
+
+func TestABtrfsMirrorIsRefusedWithoutTheKernelModule(t *testing.T) {
+	ran := recordBtrfs(t, false, "")
+	hasBtrfsKernel = func() bool { return false }
+	_, err := CreateBtrfsMirror([]model.LSBLKModel{mirrorDiskB, mirrorDiskC}, "Data")
+	assert.ErrorIs(t, err, ErrNoBtrfsKernel)
+	assert.Equal(t, 0, len(*ran)) // nothing installed, nothing wiped
 }
 
 func TestBtrfsProgsIsInstalledWhenTheBoxLacksIt(t *testing.T) {
@@ -114,4 +123,27 @@ func TestTheMirrorIsRemembered(t *testing.T) {
 		2: {Disk: "sdc", Model: "ST4000VN008", Serial: "ZDH2", Size: 4000},
 	}, m.Devices)
 	assert.DeepEqual(t, map[int]int64{1: 0, 2: 0}, m.Baseline)
+}
+
+func TestTheKernelIsSaidToLackBtrfsOnlyOnEvidence(t *testing.T) {
+	saved := btrfsKernelFacts
+	t.Cleanup(func() { btrfsKernelFacts = saved })
+	for name, c := range map[string]struct {
+		sysfs    bool
+		modprobe string
+		dryRun   bool
+		want     bool
+	}{
+		"sysfs present":                     {true, "", false, true},
+		"no sysfs, no modprobe anywhere":    {false, "", false, true},
+		"no sysfs, modprobe, dry run fails": {false, "/sbin/modprobe", false, false},
+		"no sysfs, modprobe, dry run works": {false, "/sbin/modprobe", true, true},
+	} {
+		btrfsKernelFacts.sysfs = func() bool { return c.sysfs }
+		btrfsKernelFacts.modprobe = func() string { return c.modprobe }
+		btrfsKernelFacts.dryRun = func(string) bool { return c.dryRun }
+		if got := kernelHasBtrfs(); got != c.want {
+			t.Errorf("%s: %v, want %v", name, got, c.want)
+		}
+	}
 }

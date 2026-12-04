@@ -22,7 +22,7 @@ import (
 // and a sync that would forget a lot of files is held back (snapraid_run.go).
 
 var (
-	ErrNoSnapRAID         = errors.New("snapraid is not installed and could not be installed (sudo apt install snapraid)")
+	ErrNoSnapRAID         = errors.New("snapraid is not installed and could not be installed")
 	ErrSnapRAIDNotSet     = errors.New("SnapRAID is not set up")
 	ErrSnapRAIDBusy       = errors.New("SnapRAID is already at work: wait for it, or stop it")
 	ErrSnapRAIDParity     = errors.New("one or two parity disks are needed")

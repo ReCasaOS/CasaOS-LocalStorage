@@ -22,7 +22,7 @@ var (
 	ErrRAIDNotFaulty    = errors.New("only a failed disk can be taken out of an array")
 	ErrRAIDDiskNotFree  = errors.New("the disk is not a blank disk of this box: it is the system disk, holds something, or is not supported")
 	ErrRAIDDiskTooSmall = errors.New("the disk is smaller than the other disks of the array")
-	ErrNoMDADM          = errors.New("mdadm is not installed and could not be installed (sudo apt install mdadm)")
+	ErrNoMDADM          = errors.New("mdadm is not installed and could not be installed")
 )
 
 // raidRun runs a command for the repair, a var for the tests.
@@ -37,8 +37,8 @@ var hasMDADM = func() bool {
 	return err == nil
 }
 
-// ensureMDADM installs mdadm with apt when the box lacks it: whoever asks for an array has asked for it, and being told to run apt at a prompt is the command line
-// that all this is meant to spare. Only Debian and Ubuntu have apt-get; anywhere else the answer is ErrNoMDADM.
+// ensureMDADM installs mdadm with the package manager of the box when it lacks it: whoever asks for an array has asked for it, and being told to run a command
+// at a prompt is the command line that all this is meant to spare. Without apt-get or dnf the answer is ErrNoMDADM.
 func ensureMDADM() error {
 	if hasMDADM() {
 		return nil
@@ -52,18 +52,35 @@ func ensureMDADM() error {
 	return nil
 }
 
-// aptInstallCommand is apt-get install of pkg without a question: mdadm's package asks where to mail alerts, and nobody is there to answer, so debconf is told
-// noninteractive through the environment. It does not go through raidRun: command.ExecuteCommand refuses an argument that reads as a shell assignment, and
-// DEBIAN_FRONTEND=noninteractive does ("Shell Injection Detected"), which is what the first version of this did.
-func aptInstallCommand(pkg string) *exec.Cmd {
-	cmd := exec.Command("apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "-q", "--no-install-recommends", pkg)
-	cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
-	return cmd
+// ErrNoPackageManager is answered when the box has neither apt-get nor dnf.
+var ErrNoPackageManager = errors.New("no package manager this box knows (apt-get, dnf)")
+
+// lookPath finds a program on the PATH, a var for the tests.
+var lookPath = exec.LookPath
+
+// packageInstallCommand installs pkg without a question with the package manager the box has: apt-get (Debian, Ubuntu) first, else dnf (Rocky, AlmaLinux).
+// With apt-get, mdadm's package asks where to mail alerts and nobody is there to answer, so debconf is told noninteractive through the environment. It does
+// not go through raidRun: command.ExecuteCommand refuses an argument that reads as a shell assignment, and DEBIAN_FRONTEND=noninteractive does
+// ("Shell Injection Detected"), which is what the first version of this did.
+func packageInstallCommand(pkg string) (*exec.Cmd, error) {
+	if _, err := lookPath("apt-get"); err == nil {
+		cmd := exec.Command("apt-get", "-o", "DPkg::Lock::Timeout=120", "install", "-y", "-q", "--no-install-recommends", pkg)
+		cmd.Env = append(os.Environ(), "DEBIAN_FRONTEND=noninteractive")
+		return cmd, nil
+	}
+	if _, err := lookPath("dnf"); err == nil {
+		return exec.Command("dnf", "install", "-y", "-q", pkg), nil
+	}
+	return nil, ErrNoPackageManager
 }
 
-// raidInstall installs a package for the repair and the creation, a var for the tests. The end of apt's own words goes into the error.
+// raidInstall installs a package for the repair and the creation, a var for the tests. The end of the package manager's own words goes into the error.
 var raidInstall = func(pkg string) error {
-	out, err := aptInstallCommand(pkg).CombinedOutput()
+	cmd, err := packageInstallCommand(pkg)
+	if err != nil {
+		return err
+	}
+	out, err := cmd.CombinedOutput()
 	if err != nil {
 		tail := strings.TrimSpace(string(out))
 		if len(tail) > 300 {
