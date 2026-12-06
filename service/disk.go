@@ -768,7 +768,17 @@ func (d *diskService) InitCheck() {
 }
 
 func (d *diskService) GetSystemDf() (model.DFDiskSpace, error) {
-	out, err := exec.Command("df", "-kPT").Output()
+	// a hard NFS or CIFS mount whose server is gone hangs df for good: GET /v1/storage then never
+	// answered, and each call left one more df behind; the caller goes on with lsblk alone
+	ctx, cancel := context.WithTimeout(context.Background(), dfTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "df", "-kPT")
+	cmd.Env = append(os.Environ(), "LC_ALL=C")
+	cmd.WaitDelay = 2 * time.Second // Output reads through pipes: do not wait on whatever still holds them
+	out, err := cmd.Output()
+	if ctx.Err() != nil {
+		return model.DFDiskSpace{}, ctx.Err()
+	}
 	// df exits 1 when one mount cannot be read (a dead network or FUSE mount) and still lists the others;
 	// this was log.Fatal, which took the whole service down on every GET /v1/storage
 	if err != nil && len(out) == 0 {
