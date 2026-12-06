@@ -21,7 +21,7 @@ type UnreadableMount struct {
 	Error      string `json:"error"`
 }
 
-const dfTimeout = 15 * time.Second
+var dfTimeout = 15 * time.Second // a var for the tests
 
 // what root is refused on another user's FUSE mount (a desktop's /run/user/1000/doc): not a dead mount
 var dfRefusals = []string{"Permission denied", "Operation not permitted"}
