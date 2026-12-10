@@ -14,11 +14,9 @@ var diskSys = "/sys"
 // asked. False for another disk, or a kernel without CONFIG_NVME_HWMON.
 func NVMeTemperature(name string) (int, bool) {
 	device := filepath.Join(diskSys, "block", name, "device")
-	for _, sensors := range []string{
-		"hwmon*",              // under the controller, as Linux 6.1 does
-		"device/hwmon/hwmon*", // under its PCI device, as Linux 5.10 does
-		"nvme*/hwmon*",        // native multipath: device is the subsystem, which links its controllers
-	} {
+	// under the controller since Linux 5.10.152, under its PCI device before. With native multipath
+	// the disk's device is the subsystem, which links its controllers: the same two places below each.
+	for _, sensors := range []string{"hwmon*", "device/hwmon/hwmon*", "nvme*/hwmon*", "nvme*/device/hwmon/hwmon*"} {
 		found, _ := filepath.Glob(filepath.Join(device, sensors))
 		for _, sensor := range found {
 			if readSys(sensor, "name") != "nvme" {

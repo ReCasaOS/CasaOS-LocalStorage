@@ -33,11 +33,11 @@ func fakeSys(t *testing.T, files, links map[string]string) {
 func TestAnNVMeTemperatureIsReadFromTheKernel(t *testing.T) {
 	pci := "devices/pci0000:00/0000:00:01.0"
 	fakeSys(t, map[string]string{
-		// Linux 6.1 on: the sensor is under the controller
+		// Linux 5.10.152 on: the sensor is under the controller
 		pci + "/nvme/nvme0/nvme0n1/size":       "1",
 		pci + "/nvme/nvme0/hwmon2/name":        "nvme",
 		pci + "/nvme/nvme0/hwmon2/temp1_input": "38850", // 312 K, smartctl says 39
-		// Linux 5.10: under the PCI device
+		// before: under the PCI device
 		"devices/b/nvme/nvme1/nvme1n1/size":  "1",
 		"devices/b/hwmon/hwmon1/name":        "other", // a sensor that is not the disk's
 		"devices/b/hwmon/hwmon1/temp1_input": "99000",
@@ -47,6 +47,11 @@ func TestAnNVMeTemperatureIsReadFromTheKernel(t *testing.T) {
 		"devices/virtual/nvme-subsystem/nvme-subsys2/nvme2n1/size": "1",
 		"devices/c/nvme/nvme5/hwmon4/name":                         "nvme",
 		"devices/c/nvme/nvme5/hwmon4/temp1_input":                  "30850",
+		// the same disk on a kernel before 5.10.152
+		"devices/virtual/nvme-subsystem/nvme-subsys3/nvme3n1/size": "1",
+		"devices/f/nvme/nvme7/model":                               "m",
+		"devices/f/hwmon/hwmon6/name":                              "nvme",
+		"devices/f/hwmon/hwmon6/temp1_input":                       "35850",
 		// not an NVMe sensor: drivetemp asks the disk with ATA commands
 		"devices/d/host0/0:0:0:0/block/sda/size":           "1",
 		"devices/d/host0/0:0:0:0/hwmon/hwmon5/name":        "drivetemp",
@@ -62,13 +67,17 @@ func TestAnNVMeTemperatureIsReadFromTheKernel(t *testing.T) {
 		"block/nvme2n1":                       "../devices/virtual/nvme-subsystem/nvme-subsys2/nvme2n1",
 		"devices/virtual/nvme-subsystem/nvme-subsys2/nvme2n1/device": "..",
 		"devices/virtual/nvme-subsystem/nvme-subsys2/nvme5":          "../../../c/nvme/nvme5",
-		"block/sda": "../devices/d/host0/0:0:0:0/block/sda",
-		"devices/d/host0/0:0:0:0/block/sda/device": "../..",
-		"block/nvme6n1":                       "../devices/e/nvme/nvme6/nvme6n1",
-		"devices/e/nvme/nvme6/nvme6n1/device": "..",
+		"block/nvme3n1": "../devices/virtual/nvme-subsystem/nvme-subsys3/nvme3n1",
+		"devices/virtual/nvme-subsystem/nvme-subsys3/nvme3n1/device": "..",
+		"devices/virtual/nvme-subsystem/nvme-subsys3/nvme7":          "../../../f/nvme/nvme7",
+		"devices/f/nvme/nvme7/device":                                "../..",
+		"block/sda":                                                  "../devices/d/host0/0:0:0:0/block/sda",
+		"devices/d/host0/0:0:0:0/block/sda/device":                   "../..",
+		"block/nvme6n1":                                              "../devices/e/nvme/nvme6/nvme6n1",
+		"devices/e/nvme/nvme6/nvme6n1/device":                        "..",
 	})
 
-	for name, want := range map[string]int{"nvme0n1": 39, "nvme1n1": 42, "nvme2n1": 31, "sda": 0, "nvme6n1": 0, "nvme9n1": 0} {
+	for name, want := range map[string]int{"nvme0n1": 39, "nvme1n1": 42, "nvme2n1": 31, "nvme3n1": 36, "sda": 0, "nvme6n1": 0, "nvme9n1": 0} {
 		if got, ok := NVMeTemperature(name); got != want || ok != (want != 0) {
 			t.Errorf("%s = %d, %v, want %d", name, got, ok, want)
 		}
