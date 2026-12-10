@@ -1,0 +1,64 @@
+package v1
+
+import (
+	"net/http"
+
+	"github.com/ReCasaOS/CasaOS-Common/model"
+	"github.com/ReCasaOS/CasaOS-Common/utils/common_err"
+	model1 "github.com/ReCasaOS/CasaOS-LocalStorage/model"
+	"github.com/ReCasaOS/CasaOS-LocalStorage/service"
+	"github.com/labstack/echo/v4"
+)
+
+// smartFresh is the fresh SMART read of a disk, a var for the tests.
+var smartFresh = func(path string) model1.SmartctlA { return service.MyService.Disk().SmartFresh(path) }
+
+// GetDisksHealth answers every disk's SMART read now, for the core's alerts (CasaOS#278): the
+// temperature, the state (ok, failed, asleep, no_smart, unreadable) and the counters that tell a
+// disk wearing out. A disk asleep is not woken.
+//
+// @Summary disks' SMART health, read now
+// @Produce application/json
+// @Tags disk
+// @Security ApiKeyAuth
+// @Success 200 {object} model.Result
+// @Router /disks/health [get]
+func GetDisksHealth(ctx echo.Context) error {
+	return ctx.JSON(http.StatusOK, model.Result{
+		Success: common_err.SUCCESS,
+		Message: common_err.GetMsg(common_err.SUCCESS),
+		Data:    disksHealth(service.MyService.Disk().LSBLK(false)),
+	})
+}
+
+func disksHealth(blocks []model1.LSBLKModel) []model1.DiskHealth {
+	out := []model1.DiskHealth{}
+	for _, b := range blocks {
+		if b.Type != "disk" {
+			continue
+		}
+		m := smartFresh(b.Path)
+		// USB bridges often tell the kernel the wrong way round: the disk's own word wins
+		rotational := b.Rota
+		if m.RotationRate != nil {
+			rotational = *m.RotationRate > 0
+		}
+		serial := b.Serial
+		if serial == "" {
+			serial = m.SerialNumber
+		}
+		out = append(out, model1.DiskHealth{
+			Name:          b.Name,
+			Serial:        serial,
+			Model:         b.Model,
+			Rotational:    rotational,
+			Temperature:   m.Temperature.Current,
+			State:         m.HealthState(),
+			Reallocated:   m.Attribute(5),
+			Pending:       m.Attribute(197),
+			Uncorrectable: m.Attribute(198),
+			MediaErrors:   m.MediaErrors(),
+		})
+	}
+	return out
+}

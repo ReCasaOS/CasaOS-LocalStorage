@@ -9,8 +9,18 @@ const (
 	SmartHealthUnavailable = "unavailable"
 )
 
+// Health states of SmartctlA.HealthState, what GET /v1/disks/health answers for the core's alerts.
+const (
+	HealthOK         = "ok"
+	HealthFailed     = "failed"
+	HealthAsleep     = "asleep"     // in standby: not asked, not woken
+	HealthNoSMART    = "no_smart"   // a virtual disk, a USB bridge that passes no SMART
+	HealthUnreadable = "unreadable" // smartctl could not open the disk, or gave nothing
+)
+
 // smartctl exit status bits, see smartctl(8) EXIT STATUS.
 const (
+	smartctlExitCommandLine      = 1 << 0
 	smartctlExitDeviceOpenFailed = 1 << 1
 	smartctlExitDiskFailing      = 1 << 3
 )
@@ -83,9 +93,68 @@ type SmartctlA struct {
 		Hours int `json:"hours"`
 	} `json:"power_on_time"`
 	PowerCycleCount int `json:"power_cycle_count"`
+	RotationRate    *int `json:"rotation_rate"` // rpm, 0 for an SSD; nil when the disk does not say
 	Temperature     struct {
 		Current int `json:"current"`
 	} `json:"temperature"`
+	AtaSmartAttributes struct {
+		Table []struct {
+			ID  int `json:"id"`
+			Raw struct {
+				Value int64 `json:"value"`
+			} `json:"raw"`
+		} `json:"table"`
+	} `json:"ata_smart_attributes"`
+	NvmeSmartHealthInformationLog *struct {
+		MediaErrors int64 `json:"media_errors"`
+	} `json:"nvme_smart_health_information_log"`
+}
+
+// HealthState tells apart what SmartHealth calls unavailable: a disk asleep, a disk with no SMART
+// to read, and one that could not be read at all.
+func (m SmartctlA) HealthState() string {
+	switch {
+	case m.SmartHealth() == SmartHealthFailed:
+		return HealthFailed
+	case m.standby():
+		return HealthAsleep
+	case m.Smartctl.ExitStatus&smartctlExitDeviceOpenFailed != 0, m.Smartctl.Argv == nil:
+		// no argv: smartctl gave no JSON at all (missing, timed out on a stuck bridge)
+		return HealthUnreadable
+	case m.SmartStatus == nil, m.Smartctl.ExitStatus&smartctlExitCommandLine != 0:
+		return HealthNoSMART
+	}
+	return HealthOK
+}
+
+func (m SmartctlA) standby() bool {
+	for _, msg := range m.Smartctl.Messages {
+		if strings.Contains(msg.String, "STANDBY") {
+			return true
+		}
+	}
+	return false
+}
+
+// Attribute is the raw value of the ATA attribute id (5 reallocated, 197 pending, 198 offline
+// uncorrectable), nil when the disk does not report it.
+func (m SmartctlA) Attribute(id int) *int64 {
+	for _, a := range m.AtaSmartAttributes.Table {
+		if a.ID == id {
+			v := a.Raw.Value
+			return &v
+		}
+	}
+	return nil
+}
+
+// MediaErrors is an NVMe disk's media and data integrity errors, nil for another disk.
+func (m SmartctlA) MediaErrors() *int64 {
+	if m.NvmeSmartHealthInformationLog == nil {
+		return nil
+	}
+	v := m.NvmeSmartHealthInformationLog.MediaErrors
+	return &v
 }
 
 // SmartHealth reduces a smartctl report to "passed", "failed" or "unavailable".
@@ -98,10 +167,8 @@ func (m SmartctlA) SmartHealth() string {
 	if m.SmartStatus == nil || m.Smartctl.ExitStatus&smartctlExitDeviceOpenFailed != 0 {
 		return SmartHealthUnavailable
 	}
-	for _, msg := range m.Smartctl.Messages {
-		if strings.Contains(msg.String, "STANDBY") {
-			return SmartHealthUnavailable
-		}
+	if m.standby() {
+		return SmartHealthUnavailable
 	}
 	return SmartHealthPassed
 }

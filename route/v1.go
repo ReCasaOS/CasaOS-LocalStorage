@@ -66,6 +66,7 @@ func InitV1Router() http.Handler {
 			v1DisksGroup.DELETE("/usb", v1.DeleteDiskUSB)
 			v1DisksGroup.DELETE("", v1.DeleteDisksUmount)
 			v1DisksGroup.GET("/size", v1.GetDiskSize)
+			v1DisksGroup.GET("/health", v1.GetDisksHealth)
 			v1DisksGroup.GET("/raid", v1.GetRAIDArrays)
 			v1DisksGroup.POST("/raid", v1.PostRAIDArray)
 			v1DisksGroup.POST("/raid/:name/disks", v1.PostRAIDDisk)

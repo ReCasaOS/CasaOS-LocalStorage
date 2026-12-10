@@ -353,3 +353,23 @@ func TestDiskstatsIsRead(t *testing.T) {
 		t.Fatalf("%v", counts)
 	}
 }
+
+func TestASMARTReadOfTheAlertsLeavesADiskCountedWholeIdle(t *testing.T) {
+	box := newSpindownBox(t)
+	if _, err := SetSpindown(SpindownConfig{Enabled: true, Minutes: 60}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	RunSpindown(start)
+	// sdc has no partition: the SMART read moves the counters the disk sleep follows
+	for minute := 30; minute <= 90; minute += 30 {
+		SpindownQuiet("sdc", func() {
+			s := box.stats["sdc"]
+			box.stats["sdc"] = [2]uint64{s[0] + 3, s[1]}
+		})
+		RunSpindown(start.Add(time.Duration(minute) * time.Minute))
+	}
+	if got := strings.Join(box.sleeps(), ","); !strings.Contains(got, "-y /dev/sdc") {
+		t.Fatalf("sdc never slept: the reads were taken for activity (%v)", box.ran)
+	}
+}
