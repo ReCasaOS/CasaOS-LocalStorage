@@ -10,8 +10,11 @@ import (
 	"github.com/labstack/echo/v4"
 )
 
-// smartFresh is the fresh SMART read of a disk, a var for the tests.
-var smartFresh = func(path string) model1.SmartctlA { return service.MyService.Disk().SmartFresh(path) }
+// smartFresh is the fresh SMART read of a disk, virtualDisk what has none to read: vars for the tests.
+var (
+	smartFresh  = func(path string) model1.SmartctlA { return service.MyService.Disk().SmartFresh(path) }
+	virtualDisk = service.VirtualDisk
+)
 
 // GetDisksHealth answers every disk's SMART read now, for the core's alerts (CasaOS#278): the
 // temperature, the state (ok, failed, asleep, no_smart, unreadable), the counters that tell a disk
@@ -37,7 +40,7 @@ func GetDisksHealth(ctx echo.Context) error {
 func disksHealth(blocks []model1.LSBLKModel) []model1.DiskHealth {
 	out := []model1.DiskHealth{}
 	for _, b := range blocks {
-		if b.Type != "disk" {
+		if b.Type != "disk" || virtualDisk(b.Path) { // lsblk calls zram a disk
 			continue
 		}
 		m := smartFresh(b.Path)

@@ -13,8 +13,9 @@ func TestTheHealthOfEachDiskIsReadAfresh(t *testing.T) {
 		"/dev/sdb":     `{"smartctl":{"argv":["smartctl"],"exit_status":2,"messages":[{"string":"Device is in STANDBY mode, exit(2)"}]}}`,
 		"/dev/nvme0n1": `{"smartctl":{"argv":["smartctl"],"exit_status":0},"smart_status":{"passed":true},"temperature":{"current":55},"nvme_smart_health_information_log":{"critical_warning":0,"available_spare":99,"available_spare_threshold":10,"percentage_used":3,"media_errors":1}}`,
 	}
-	saved := smartFresh
-	t.Cleanup(func() { smartFresh = saved })
+	saved, savedVirtual := smartFresh, virtualDisk
+	t.Cleanup(func() { smartFresh, virtualDisk = saved, savedVirtual })
+	virtualDisk = func(path string) bool { return path == "/dev/zram0" }
 	var read []string
 	smartFresh = func(path string) model1.SmartctlA {
 		read = append(read, path)
@@ -28,6 +29,7 @@ func TestTheHealthOfEachDiskIsReadAfresh(t *testing.T) {
 		{Name: "sdb", Path: "/dev/sdb", Type: "disk", Serial: "WD-1", Rota: true},
 		{Name: "nvme0n1", Path: "/dev/nvme0n1", Type: "disk", Serial: "N1"},
 		{Name: "md0", Path: "/dev/md0", Type: "raid1"},
+		{Name: "zram0", Path: "/dev/zram0", Type: "disk"},
 	})
 
 	if len(read) != 3 || len(got) != 3 {

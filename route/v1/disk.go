@@ -26,6 +26,9 @@ const messagePathStorageStatus = common.ServiceName + ":storage_status"
 
 var diskMap = make(map[string]string)
 
+// nvmeTemperature is the kernel's temperature of an NVMe disk, a var for the tests.
+var nvmeTemperature = service.NVMeTemperature
+
 type StorageMessage struct {
 	Type   string `json:"type"`   // sata,usb
 	Action string `json:"action"` // remove add
@@ -104,6 +107,9 @@ func GetDiskList(ctx echo.Context) error {
 
 		temp := service.MyService.Disk().SmartCTL(currentDisk.Path)
 		disk.Temperature = temp.Temperature.Current
+		if now, ok := nvmeTemperature(currentDisk.Name); ok { // SmartCTL's read is cached, the kernel's is of now
+			disk.Temperature = now
+		}
 		disk.SmartStatus = temp.SmartHealth()
 		disk.Health = strconv.FormatBool(disk.SmartStatus != model1.SmartHealthFailed)
 

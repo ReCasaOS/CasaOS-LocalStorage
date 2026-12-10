@@ -77,5 +77,37 @@ func TestGetDiskListSmartStatus(t *testing.T) {
 	}
 }
 
+// SmartCTL's read is cached: the dashboard's temperature of an NVMe disk is the kernel's, when it has one.
+func TestGetDiskListTakesTheKernelsNVMeTemperature(t *testing.T) {
+	read := model1.SmartctlA{SmartStatus: &model1.SmartStatus{Passed: true}}
+	read.Temperature.Current = 30
+	service.MyService = stubServices{disk: stubDisk{
+		blk: []model1.LSBLKModel{
+			{Name: "nvme0n1", Path: "/dev/nvme0n1", Tran: "nvme"},
+			{Name: "nvme1n1", Path: "/dev/nvme1n1", Tran: "nvme"}, // a kernel with no sensor for it
+		},
+		smart: map[string]model1.SmartctlA{"/dev/nvme0n1": read, "/dev/nvme1n1": read},
+	}}
+	saved := nvmeTemperature
+	t.Cleanup(func() { service.MyService, nvmeTemperature = nil, saved })
+	nvmeTemperature = func(name string) (int, bool) { return 52, name == "nvme0n1" }
+
+	rec := httptest.NewRecorder()
+	if err := GetDiskList(echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/v1/disks", nil), rec)); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Data struct {
+			Disks []model1.Drive `json:"disks"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if d := body.Data.Disks; len(d) != 2 || d[0].Temperature != 52 || d[1].Temperature != 30 {
+		t.Fatalf("temperatures: %s", rec.Body.String())
+	}
+}
+
 // the fixtures name devices (/dev/sda…) that the machine running the tests may have, and hold
 func init() { service.DeviceBusy = func(string) bool { return false } }

@@ -118,16 +118,16 @@ func (d *diskService) UmountUSB(path string) error {
 }
 
 // SmartFresh reads a disk's SMART now, never waking a disk asleep, for the alerts' look at the
-// disks: SmartCTL keeps its read a day. A read that tells the disk's health (ok or failed) replaces
-// SmartCTL's; one of a disk asleep or that did not answer leaves the dashboard's as it was. The
-// caller runs it inside SpindownQuiet.
+// disks: SmartCTL keeps its read (see smartKeep). A read that tells the disk's health (ok or failed)
+// replaces SmartCTL's; one of a disk asleep or that did not answer leaves the dashboard's as it was.
+// The caller runs it inside SpindownQuiet.
 func (d *diskService) SmartFresh(path string) model.SmartctlA {
 	var m model.SmartctlA
-	if buf := smartctlRun(path); buf != nil {
+	if buf := smartctlOf(path); buf != nil {
 		_ = json2.Unmarshal(buf, &m)
 	}
 	if state := m.HealthState(); state == model.HealthOK || state == model.HealthFailed {
-		Cache.Set("system_smart_"+path, m, time.Hour*24)
+		Cache.Set("system_smart_"+path, m, smartKeep(m))
 	}
 	return m
 }
@@ -135,22 +135,35 @@ func (d *diskService) SmartFresh(path string) model.SmartctlA {
 // smartctlRun is smartctl -a -n standby -j on a disk, a var for the tests.
 var smartctlRun = command.ExecSmartCTLByPath
 
-// readSmart runs smartctl and caches what it said under key: a day, ten minutes when the disk did
-// not answer or is asleep.
+// smartctlOf is smartctlRun on a disk that has SMART to ask, nil on a virtual one.
+func smartctlOf(path string) []byte {
+	if VirtualDisk(path) {
+		return nil
+	}
+	return smartctlRun(path)
+}
+
+// smartKeep is how long a SMART read is kept: a day, so that a disk that sleeps is left alone. Ten
+// minutes for a disk asleep or that did not answer, and for an NVMe disk: it has no platters to
+// leave asleep, and on a kernel that gives no temperature the dashboard's would be a day old.
+func smartKeep(m model.SmartctlA) time.Duration {
+	if m.SmartHealth() == model.SmartHealthUnavailable || m.NvmeSmartHealthInformationLog != nil {
+		return time.Minute * 10
+	}
+	return time.Hour * 24
+}
+
+// readSmart runs smartctl and caches what it said under key, as long as smartKeep says.
 func (d *diskService) readSmart(key, path string) model.SmartctlA {
 	var m model.SmartctlA
-	buf := smartctlRun(path)
+	buf := smartctlOf(path)
 	if buf == nil {
 		Cache.Set(key, m, time.Minute*10)
 		return m
 	}
 	_ = json2.Unmarshal(buf, &m)
 	if !reflect.DeepEqual(m, model.SmartctlA{}) {
-		keep := time.Hour * 24
-		if m.SmartHealth() == model.SmartHealthUnavailable { // a disk asleep, or one that did not answer: asked again sooner
-			keep = time.Minute * 10
-		}
-		Cache.Set(key, m, keep)
+		Cache.Set(key, m, smartKeep(m))
 	}
 	return m
 }
