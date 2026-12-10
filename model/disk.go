@@ -64,6 +64,12 @@ type DiskHealth struct {
 	Pending       *int64 `json:"pending"`
 	Uncorrectable *int64 `json:"uncorrectable"`
 	MediaErrors   *int64 `json:"media_errors"`
+	// the rest of an NVMe disk's health log, null for another disk: critical_warning is a bit
+	// field, the others are percentages
+	CriticalWarning         *int64 `json:"critical_warning"`
+	AvailableSpare          *int64 `json:"available_spare"`
+	AvailableSpareThreshold *int64 `json:"available_spare_threshold"`
+	PercentageUsed          *int64 `json:"percentage_used"`
 }
 
 type Drive struct {

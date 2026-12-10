@@ -106,7 +106,11 @@ type SmartctlA struct {
 		} `json:"table"`
 	} `json:"ata_smart_attributes"`
 	NvmeSmartHealthInformationLog *struct {
-		MediaErrors int64 `json:"media_errors"`
+		CriticalWarning         int64 `json:"critical_warning"` // a bit field, see the NVMe health log
+		AvailableSpare          int64 `json:"available_spare"`
+		AvailableSpareThreshold int64 `json:"available_spare_threshold"`
+		PercentageUsed          int64 `json:"percentage_used"` // of the rated write life, may pass 100
+		MediaErrors             int64 `json:"media_errors"`
 	} `json:"nvme_smart_health_information_log"`
 }
 

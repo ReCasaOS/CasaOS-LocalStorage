@@ -70,6 +70,26 @@ const smartctlATAAttributes = `{"json_format_version":[1,0],"smartctl":{"version
 const smartctlNVMeMediaErrors = `{"json_format_version":[1,0],"smartctl":{"version":[7,0],"svn_revision":"4883","platform_info":"x86_64-linux-5.13.0-40-generic","build_info":"(local build)","argv":["smartctl","-x","-j","/dev/nvme0"],"exit_status":0},"device":{"name":"/dev/nvme0","info_name":"/dev/nvme0","type":"nvme","protocol":"NVMe"},"model_name":"Samsung SSD 970 EVO 500GB","serial_number":"S466NX0M776250H","smart_status":{"passed":true,"nvme":{"value":0}},"nvme_smart_health_information_log":{"critical_warning":0,"temperature":35,"available_spare":99,"available_spare_threshold":10,"percentage_used":3,"data_units_read":17176794,"data_units_written":65602088,"host_reads":118020838,"host_writes":874050000,"controller_busy_time":7601,"power_cycles":25,"power_on_hours":12798,"unsafe_shutdowns":10,"media_errors":7,"num_err_log_entries":62,"warning_temp_time":0,"critical_comp_time":0,"temperature_sensors":[35,39]},"temperature":{"current":35}}`
 const smartctlUSBNoStatus = `{"json_format_version":[1,0],"smartctl":{"version":[7,0],"svn_revision":"4883","platform_info":"x86_64-linux-5.4.6-arch3-1","build_info":"(local build)","argv":["smartctl","-jA","/dev/sdc"],"exit_status":0},"device":{"name":"/dev/sdc","info_name":"/dev/sdc [SAT]","type":"sat","protocol":"ATA"},"temperature":{"current":29},"ata_smart_attributes":{"table":[{"id":5,"name":"Reallocated_Sector_Ct","value":100,"worst":100,"thresh":36,"when_failed":"","flags":{"value":51,"string":"PO--CK ","prefailure":true,"updated_online":true,"performance":false,"error_rate":false,"event_count":true,"auto_keep":true},"raw":{"value":0,"string":"0"}},{"id":197,"name":"Current_Pending_Sector","value":100,"worst":100,"thresh":0,"when_failed":"","flags":{"value":18,"string":"-O--C- ","prefailure":false,"updated_online":true,"performance":false,"error_rate":false,"event_count":true,"auto_keep":false},"raw":{"value":0,"string":"0"}},{"id":198,"name":"Offline_Uncorrectable","value":100,"worst":100,"thresh":0,"when_failed":"","flags":{"value":16,"string":"----C- ","prefailure":false,"updated_online":false,"performance":false,"error_rate":false,"event_count":true,"auto_keep":false},"raw":{"value":0,"string":"0"}}]}}`
 
+// A real NVMe drive with a critical warning (SAMSUNG MZWLL3T2HAJQ, smartctl 7.3, serial redacted
+// there), trimmed from testdata/nvme-null-SAMSUNG_MZWLL3T2HAJQ-00005-nvme0.json of
+// prometheus-community/smartctl_exporter (Apache-2.0). smartctl itself says passed false and sets
+// the failing exit bit as soon as critical_warning is not 0.
+const smartctlNVMeCriticalWarning = `{"json_format_version":[1,0],"smartctl":{"version":[7,3],"platform_info":"REDACTED","build_info":"REDACTED","argv":["smartctl","--json","--info","--health","--attributes","--tolerance=verypermissive","--nocheck=standby","--format=brief","--log=error","/dev/nvme0"],"exit_status":8},"device":{"info_name":"/dev/nvme0","name":"/dev/nvme0","protocol":"NVMe","type":"nvme"},"model_name":"SAMSUNG MZWLL3T2HAJQ-00005","serial_number":"REDACTED","smart_status":{"nvme":{"media_read_only":false,"other":0,"persistent_memory_region_unreliable":false,"reliability_degraded":false,"spare_below_threshold":false,"temperature_above_or_below_threshold":false,"value":16,"volatile_memory_backup_failed":true},"passed":false},"temperature":{"current":40},"nvme_smart_health_information_log":{"available_spare":100,"available_spare_threshold":10,"controller_busy_time":93891,"critical_comp_time":0,"critical_warning":16,"data_units_read":146935678,"data_units_written":147556750,"host_reads":3927325763,"host_writes":2665106227,"media_errors":0,"num_err_log_entries":0,"percentage_used":0,"power_cycles":6,"power_on_hours":18376,"temperature":40,"temperature_sensors":[40,40,35],"unsafe_shutdowns":4,"warning_temp_time":0}}`
+
+func TestAnNVMeDisksCriticalWarning(t *testing.T) {
+	var m SmartctlA
+	if err := json.Unmarshal([]byte(smartctlNVMeCriticalWarning), &m); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.HealthState(); got != HealthFailed {
+		t.Errorf("HealthState() = %q, want %q", got, HealthFailed)
+	}
+	l := m.NvmeSmartHealthInformationLog
+	if l == nil || l.CriticalWarning != 16 || l.AvailableSpare != 100 || l.AvailableSpareThreshold != 10 || l.PercentageUsed != 0 {
+		t.Errorf("health log = %+v", l)
+	}
+}
+
 func TestHealthStateTellsApartWhatSmartHealthCallsUnavailable(t *testing.T) {
 	for raw, want := range map[string]string{
 		smartctlSATAPassed: HealthOK,
