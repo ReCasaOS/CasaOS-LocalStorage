@@ -117,20 +117,29 @@ func (d *diskService) UmountUSB(path string) error {
 	return nil
 }
 
-// SmartFresh reads a disk's SMART now (never waking a disk asleep) and keeps it as SmartCTL's, for
-// the alerts' look at the disks: SmartCTL's own read is kept a day. The read is hidden from the
-// disk sleep's activity counters.
+// SmartFresh reads a disk's SMART now, never waking a disk asleep, for the alerts' look at the
+// disks: SmartCTL keeps its read a day. A read that tells the disk's health (ok or failed) replaces
+// SmartCTL's; one of a disk asleep or that did not answer leaves the dashboard's as it was. The
+// caller runs it inside SpindownQuiet.
 func (d *diskService) SmartFresh(path string) model.SmartctlA {
 	var m model.SmartctlA
-	SpindownQuiet(filepath.Base(path), func() { m = d.readSmart("system_smart_"+path, path) })
+	if buf := smartctlRun(path); buf != nil {
+		_ = json2.Unmarshal(buf, &m)
+	}
+	if state := m.HealthState(); state == model.HealthOK || state == model.HealthFailed {
+		Cache.Set("system_smart_"+path, m, time.Hour*24)
+	}
 	return m
 }
+
+// smartctlRun is smartctl -a -n standby -j on a disk, a var for the tests.
+var smartctlRun = command.ExecSmartCTLByPath
 
 // readSmart runs smartctl and caches what it said under key: a day, ten minutes when the disk did
 // not answer or is asleep.
 func (d *diskService) readSmart(key, path string) model.SmartctlA {
 	var m model.SmartctlA
-	buf := command.ExecSmartCTLByPath(path)
+	buf := smartctlRun(path)
 	if buf == nil {
 		Cache.Set(key, m, time.Minute*10)
 		return m

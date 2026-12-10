@@ -306,10 +306,11 @@ func RunSpindown(now time.Time) {
 	}
 }
 
-// SpindownQuiet runs read, a SMART read of the disk device (sdb), out of the disk sleep's sight: a
-// disk counted whole would see its counters move and its idle time start again, and an hourly read
-// would keep it from ever sleeping. The minute's loop waits meanwhile.
-func SpindownQuiet(device string, read func()) {
+// SpindownQuiet runs read, SMART reads of the disks, out of the disk sleep's sight: a disk counted
+// whole would see its counters move and its idle time start again, and a read every quarter hour
+// would keep it from ever sleeping. The minute's loop waits meanwhile; then every disk counted whole
+// has its counters taken again.
+func SpindownQuiet(read func()) {
 	spindownMu.Lock()
 	defer spindownMu.Unlock()
 	read()
@@ -317,9 +318,7 @@ func SpindownQuiet(device string, read func()) {
 		return
 	}
 	for _, d := range spindownDisks() {
-		if d.Device == device {
-			spindownRecount(d, spindownTracks[d.ID])
-		}
+		spindownRecount(d, spindownTracks[d.ID])
 	}
 }
 

@@ -24,10 +24,13 @@ var smartFresh = func(path string) model1.SmartctlA { return service.MyService.D
 // @Success 200 {object} model.Result
 // @Router /disks/health [get]
 func GetDisksHealth(ctx echo.Context) error {
+	var disks []model1.DiskHealth
+	// lsblk asks SmartCTL too, for a disk whose read is no longer cached: all of it out of the disk sleep's sight
+	service.SpindownQuiet(func() { disks = disksHealth(service.MyService.Disk().LSBLK(false)) })
 	return ctx.JSON(http.StatusOK, model.Result{
 		Success: common_err.SUCCESS,
 		Message: common_err.GetMsg(common_err.SUCCESS),
-		Data:    disksHealth(service.MyService.Disk().LSBLK(false)),
+		Data:    disks,
 	})
 }
 
