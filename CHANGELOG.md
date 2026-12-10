@@ -4,6 +4,10 @@ All notable changes to CasaOS LocalStorage are documented here.
 
 ## [Unreleased]
 
+### Fixed
+
+- **`casaos-local-storage -v` names the release** (ReCasaOS/CasaOS#293). It answered `v0.4.4`, a constant that was never raised. The release build now stamps the version with its tag; an unstamped build says `v0.0.0-dev`.
+
 ### Added
 
 - **The room a volume group has left, and a logical volume taking it** (`GET /v1/disks/lvm`, `POST /v1/disks/lvm/extend`). Ubuntu Server installs on LVM and gives the root volume a part of the disk only: the rest is free in the group, where the storage list did not show it. The logical volumes are read (`vgs`, `lvs`, in JSON) with what each would gain, and a mounted ext2/3/4 volume can take all of it: `lvextend`, then `resize2fs`, the volume staying mounted. An extension that stopped between the two is finished by asking again. A striped, thin, cached or mirrored volume, a snapshot or its origin, a group that is partial, exported, read-only or shared, and a filesystem that cannot be read are left alone, with the reason. While a volume is extended it is not formatted or removed. A box without LVM answers `available: false`. Nothing here creates, removes or shrinks a volume.
