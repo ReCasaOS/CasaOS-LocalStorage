@@ -313,11 +313,26 @@ func RunSpindown(now time.Time) {
 func SpindownQuiet(read func()) {
 	spindownMu.Lock()
 	defer spindownMu.Unlock()
-	read()
 	if len(spindownTracks) == 0 { // disk sleep off
+		read()
 		return
 	}
-	for _, d := range spindownDisks() {
+	disks := spindownDisks()
+	// what a disk counted whole did since the last minute is activity, as the minute would have seen it:
+	// the recount after the read must not take it for the read's
+	if text, err := spindownDiskstats(); err == nil {
+		counts, now := spindownCounts(text), time.Now()
+		for _, d := range disks {
+			if t := spindownTracks[d.ID]; t != nil && len(d.partitions) == 0 && d.activity(counts) != t.count {
+				t.count, t.last = d.activity(counts), now
+				if t.asleep {
+					t.asleep, t.wokeAt = false, now
+				}
+			}
+		}
+	}
+	read()
+	for _, d := range disks {
 		spindownRecount(d, spindownTracks[d.ID])
 	}
 }

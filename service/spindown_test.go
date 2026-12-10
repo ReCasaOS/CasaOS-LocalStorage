@@ -393,3 +393,19 @@ func TestTheQuietSectionTakesAgainEveryDiskCountedWhole(t *testing.T) {
 		t.Fatalf("%s", got)
 	}
 }
+
+func TestWhatADiskCountedWholeDidBeforeTheQuietSectionIsStillActivity(t *testing.T) {
+	box := newSpindownBox(t)
+	if _, err := SetSpindown(SpindownConfig{Enabled: true, Minutes: 15}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	RunSpindown(start)
+	s := box.stats["sdc"]
+	box.stats["sdc"] = [2]uint64{s[0], s[1] + 40} // written to just before the health route runs
+	SpindownQuiet(func() {})
+	RunSpindown(start.Add(15 * time.Minute))
+	if got := strings.Join(box.sleeps(), ","); got != "-y /dev/sda" {
+		t.Fatalf("sdc put to sleep right after it was written to: %s", got)
+	}
+}

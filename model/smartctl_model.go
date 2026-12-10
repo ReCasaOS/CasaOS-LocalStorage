@@ -127,9 +127,10 @@ func (m SmartctlA) HealthState() string {
 	return HealthOK
 }
 
+// standby: smartctl -n standby left a disk in STANDBY or SLEEP mode alone.
 func (m SmartctlA) standby() bool {
 	for _, msg := range m.Smartctl.Messages {
-		if strings.Contains(msg.String, "STANDBY") {
+		if strings.Contains(msg.String, "STANDBY") || strings.Contains(msg.String, "SLEEP mode") {
 			return true
 		}
 	}

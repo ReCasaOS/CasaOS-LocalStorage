@@ -2,6 +2,7 @@ package model
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 )
 
@@ -71,9 +72,10 @@ const smartctlUSBNoStatus = `{"json_format_version":[1,0],"smartctl":{"version":
 
 func TestHealthStateTellsApartWhatSmartHealthCallsUnavailable(t *testing.T) {
 	for raw, want := range map[string]string{
-		smartctlSATAPassed:      HealthOK,
-		smartctlSATAFailed:      HealthFailed,
-		smartctlStandby:         HealthAsleep,
+		smartctlSATAPassed: HealthOK,
+		smartctlSATAFailed: HealthFailed,
+		smartctlStandby:    HealthAsleep,
+		strings.Replace(smartctlStandby, "STANDBY", "SLEEP", 1): HealthAsleep,
 		smartctlOpenFailed:      HealthUnreadable,
 		"{}":                    HealthUnreadable,
 		smartctlQEMU:            HealthNoSMART,
