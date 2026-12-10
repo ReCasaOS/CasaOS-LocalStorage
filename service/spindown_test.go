@@ -353,3 +353,59 @@ func TestDiskstatsIsRead(t *testing.T) {
 		t.Fatalf("%v", counts)
 	}
 }
+
+func TestASMARTReadOfTheAlertsLeavesADiskCountedWholeIdle(t *testing.T) {
+	box := newSpindownBox(t)
+	if _, err := SetSpindown(SpindownConfig{Enabled: true, Minutes: 60}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	RunSpindown(start)
+	// sdc has no partition: the SMART read moves the counters the disk sleep follows
+	for minute := 30; minute <= 90; minute += 30 {
+		SpindownQuiet(func() {
+			s := box.stats["sdc"]
+			box.stats["sdc"] = [2]uint64{s[0] + 3, s[1]}
+		})
+		RunSpindown(start.Add(time.Duration(minute) * time.Minute))
+	}
+	if got := strings.Join(box.sleeps(), ","); !strings.Contains(got, "-y /dev/sdc") {
+		t.Fatalf("sdc never slept: the reads were taken for activity (%v)", box.ran)
+	}
+}
+
+func TestTheQuietSectionTakesAgainEveryDiskCountedWhole(t *testing.T) {
+	box := newSpindownBox(t)
+	if _, err := SetSpindown(SpindownConfig{Enabled: true, Minutes: 15}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Date(2026, 12, 10, 10, 0, 0, 0, time.UTC)
+	RunSpindown(start)
+	// the health route reads every disk in one section: sdc (whole) and sda (partitions)
+	SpindownQuiet(func() {
+		for _, dev := range []string{"sda", "sdc"} {
+			s := box.stats[dev]
+			box.stats[dev] = [2]uint64{s[0] + 3, s[1]}
+		}
+	})
+	RunSpindown(start.Add(15 * time.Minute))
+	if got := strings.Join(box.sleeps(), ","); got != "-y /dev/sda,-y /dev/sdc" {
+		t.Fatalf("%s", got)
+	}
+}
+
+func TestWhatADiskCountedWholeDidBeforeTheQuietSectionIsStillActivity(t *testing.T) {
+	box := newSpindownBox(t)
+	if _, err := SetSpindown(SpindownConfig{Enabled: true, Minutes: 15}); err != nil {
+		t.Fatal(err)
+	}
+	start := time.Now()
+	RunSpindown(start)
+	s := box.stats["sdc"]
+	box.stats["sdc"] = [2]uint64{s[0], s[1] + 40} // written to just before the health route runs
+	SpindownQuiet(func() {})
+	RunSpindown(start.Add(15 * time.Minute))
+	if got := strings.Join(box.sleeps(), ","); got != "-y /dev/sda" {
+		t.Fatalf("sdc put to sleep right after it was written to: %s", got)
+	}
+}

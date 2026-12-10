@@ -51,6 +51,21 @@ type LSBLKModel struct {
 	EndSector   uint64 `json:"end_sector,omitempty"`
 }
 
+// DiskHealth is a disk of GET /v1/disks/health: SMART read afresh, for the core's alerts. A
+// counter the disk does not report is null; a temperature of 0 is no reading.
+type DiskHealth struct {
+	Name          string `json:"name"`
+	Serial        string `json:"serial"`
+	Model         string `json:"model"`
+	Rotational    bool   `json:"rotational"`
+	Temperature   int    `json:"temperature"`
+	State         string `json:"state"` // ok, failed, asleep, no_smart or unreadable
+	Reallocated   *int64 `json:"reallocated"`
+	Pending       *int64 `json:"pending"`
+	Uncorrectable *int64 `json:"uncorrectable"`
+	MediaErrors   *int64 `json:"media_errors"`
+}
+
 type Drive struct {
 	Name           string         `json:"name"`
 	Size           uint64         `json:"size"`

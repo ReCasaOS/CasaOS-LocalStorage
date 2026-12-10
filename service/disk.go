@@ -48,6 +48,7 @@ type DiskService interface {
 	RenameStorage(path, name string) error
 	RemoveLSBLKCache()
 	SmartCTL(path string) model.SmartctlA
+	SmartFresh(path string) model.SmartctlA
 	UmountPointAndRemoveDir(m model.LSBLKModel) error
 	UmountUSB(path string) error
 
@@ -116,6 +117,44 @@ func (d *diskService) UmountUSB(path string) error {
 	return nil
 }
 
+// SmartFresh reads a disk's SMART now, never waking a disk asleep, for the alerts' look at the
+// disks: SmartCTL keeps its read a day. A read that tells the disk's health (ok or failed) replaces
+// SmartCTL's; one of a disk asleep or that did not answer leaves the dashboard's as it was. The
+// caller runs it inside SpindownQuiet.
+func (d *diskService) SmartFresh(path string) model.SmartctlA {
+	var m model.SmartctlA
+	if buf := smartctlRun(path); buf != nil {
+		_ = json2.Unmarshal(buf, &m)
+	}
+	if state := m.HealthState(); state == model.HealthOK || state == model.HealthFailed {
+		Cache.Set("system_smart_"+path, m, time.Hour*24)
+	}
+	return m
+}
+
+// smartctlRun is smartctl -a -n standby -j on a disk, a var for the tests.
+var smartctlRun = command.ExecSmartCTLByPath
+
+// readSmart runs smartctl and caches what it said under key: a day, ten minutes when the disk did
+// not answer or is asleep.
+func (d *diskService) readSmart(key, path string) model.SmartctlA {
+	var m model.SmartctlA
+	buf := smartctlRun(path)
+	if buf == nil {
+		Cache.Set(key, m, time.Minute*10)
+		return m
+	}
+	_ = json2.Unmarshal(buf, &m)
+	if !reflect.DeepEqual(m, model.SmartctlA{}) {
+		keep := time.Hour * 24
+		if m.SmartHealth() == model.SmartHealthUnavailable { // a disk asleep, or one that did not answer: asked again sooner
+			keep = time.Minute * 10
+		}
+		Cache.Set(key, m, keep)
+	}
+	return m
+}
+
 func (d *diskService) SmartCTL(path string) model.SmartctlA {
 	key := "system_smart_" + path
 	if result, ok := Cache.Get(key); ok {
@@ -125,29 +164,7 @@ func (d *diskService) SmartCTL(path string) model.SmartctlA {
 			return res
 		}
 	}
-	var m model.SmartctlA
-	buf := command.ExecSmartCTLByPath(path)
-	if buf == nil {
-		if err := Cache.Add(key, m, time.Minute*10); err != nil {
-			// logger.Error("failed to add cache", zap.Error(err), zap.String("key", key))
-		}
-		return m
-	}
-
-	err := json2.Unmarshal(buf, &m)
-	if err != nil {
-		// logger.Error("failed to unmarshal json", zap.Error(err), zap.String("json", string(buf)))
-	}
-	if !reflect.DeepEqual(m, model.SmartctlA{}) {
-		keep := time.Hour * 24
-		if m.SmartHealth() == model.SmartHealthUnavailable { // a disk asleep, or one that did not answer: asked again sooner
-			keep = time.Minute * 10
-		}
-		if err := Cache.Add(key, m, keep); err != nil {
-			// logger.Error("failed to add cache", zap.Error(err), zap.String("key", key))
-		}
-	}
-	return m
+	return d.readSmart(key, path)
 }
 
 // 格式化硬盘

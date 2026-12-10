@@ -306,6 +306,37 @@ func RunSpindown(now time.Time) {
 	}
 }
 
+// SpindownQuiet runs read, SMART reads of the disks, out of the disk sleep's sight: a disk counted
+// whole would see its counters move and its idle time start again, and a read every quarter hour
+// would keep it from ever sleeping. The minute's loop waits meanwhile; then every disk counted whole
+// has its counters taken again.
+func SpindownQuiet(read func()) {
+	spindownMu.Lock()
+	defer spindownMu.Unlock()
+	if len(spindownTracks) == 0 { // disk sleep off
+		read()
+		return
+	}
+	disks := spindownDisks()
+	// what a disk counted whole did since the last minute is activity, as the minute would have seen it:
+	// the recount after the read must not take it for the read's
+	if text, err := spindownDiskstats(); err == nil {
+		counts, now := spindownCounts(text), time.Now()
+		for _, d := range disks {
+			if t := spindownTracks[d.ID]; t != nil && len(d.partitions) == 0 && d.activity(counts) != t.count {
+				t.count, t.last = d.activity(counts), now
+				if t.asleep {
+					t.asleep, t.wokeAt = false, now
+				}
+			}
+		}
+	}
+	read()
+	for _, d := range disks {
+		spindownRecount(d, spindownTracks[d.ID])
+	}
+}
+
 // spindownRecount takes the counters of a disk counted whole again, after one of our own hdparm calls that may have moved them.
 func spindownRecount(d SpindownDisk, t *spindownTrack) {
 	if len(d.partitions) > 0 || t == nil {
