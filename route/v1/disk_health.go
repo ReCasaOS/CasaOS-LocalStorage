@@ -14,8 +14,8 @@ import (
 var smartFresh = func(path string) model1.SmartctlA { return service.MyService.Disk().SmartFresh(path) }
 
 // GetDisksHealth answers every disk's SMART read now, for the core's alerts (CasaOS#278): the
-// temperature, the state (ok, failed, asleep, no_smart, unreadable) and the counters that tell a
-// disk wearing out. A disk asleep is not woken.
+// temperature, the state (ok, failed, asleep, no_smart, unreadable), the counters that tell a disk
+// wearing out and an NVMe disk's own health log. A disk asleep is not woken.
 //
 // @Summary disks' SMART health, read now
 // @Produce application/json
@@ -50,7 +50,7 @@ func disksHealth(blocks []model1.LSBLKModel) []model1.DiskHealth {
 		if serial == "" {
 			serial = m.SerialNumber
 		}
-		out = append(out, model1.DiskHealth{
+		health := model1.DiskHealth{
 			Name:          b.Name,
 			Serial:        serial,
 			Model:         b.Model,
@@ -61,7 +61,12 @@ func disksHealth(blocks []model1.LSBLKModel) []model1.DiskHealth {
 			Pending:       m.Attribute(197),
 			Uncorrectable: m.Attribute(198),
 			MediaErrors:   m.MediaErrors(),
-		})
+		}
+		if l := m.NvmeSmartHealthInformationLog; l != nil {
+			health.CriticalWarning, health.PercentageUsed = &l.CriticalWarning, &l.PercentageUsed
+			health.AvailableSpare, health.AvailableSpareThreshold = &l.AvailableSpare, &l.AvailableSpareThreshold
+		}
+		out = append(out, health)
 	}
 	return out
 }

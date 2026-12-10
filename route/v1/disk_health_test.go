@@ -11,7 +11,7 @@ func TestTheHealthOfEachDiskIsReadAfresh(t *testing.T) {
 	reports := map[string]string{
 		"/dev/sda":     `{"smartctl":{"argv":["smartctl"],"exit_status":0},"serial_number":"S1","rotation_rate":0,"smart_status":{"passed":true},"temperature":{"current":41},"ata_smart_attributes":{"table":[{"id":5,"raw":{"value":8}},{"id":197,"raw":{"value":2}}]}}`,
 		"/dev/sdb":     `{"smartctl":{"argv":["smartctl"],"exit_status":2,"messages":[{"string":"Device is in STANDBY mode, exit(2)"}]}}`,
-		"/dev/nvme0n1": `{"smartctl":{"argv":["smartctl"],"exit_status":0},"smart_status":{"passed":true},"temperature":{"current":55},"nvme_smart_health_information_log":{"media_errors":1}}`,
+		"/dev/nvme0n1": `{"smartctl":{"argv":["smartctl"],"exit_status":0},"smart_status":{"passed":true},"temperature":{"current":55},"nvme_smart_health_information_log":{"critical_warning":0,"available_spare":99,"available_spare_threshold":10,"percentage_used":3,"media_errors":1}}`,
 	}
 	saved := smartFresh
 	t.Cleanup(func() { smartFresh = saved })
@@ -42,5 +42,11 @@ func TestTheHealthOfEachDiskIsReadAfresh(t *testing.T) {
 	}
 	if nvme.Rotational || nvme.State != model1.HealthOK || *nvme.MediaErrors != 1 || nvme.Reallocated != nil {
 		t.Errorf("nvme = %+v", nvme)
+	}
+	if *nvme.CriticalWarning != 0 || *nvme.AvailableSpare != 99 || *nvme.AvailableSpareThreshold != 10 || *nvme.PercentageUsed != 3 {
+		t.Errorf("nvme's health log = %+v", nvme)
+	}
+	if sda.CriticalWarning != nil || sda.AvailableSpare != nil || sda.AvailableSpareThreshold != nil || sda.PercentageUsed != nil {
+		t.Errorf("an ATA disk has no NVMe log: %+v", sda)
 	}
 }
