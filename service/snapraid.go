@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/ReCasaOS/CasaOS-LocalStorage/pkg/config"
@@ -109,8 +110,10 @@ type SnapRAIDState struct {
 type snapraidFile struct {
 	Config SnapRAIDConfig            `json:"config"`
 	Last   map[string]SnapRAIDResult `json:"last"`
-	// DataChangedAt is when the data disks last changed; a sync that went well after it ends SyncNeeded.
+	// DataChangedAt is when the data disks last changed (zero on a box set up before CasaOS#329, whose last sync is taken as covering them).
 	DataChangedAt time.Time `json:"data_changed_at"`
+	// SyncedData are the data disks of the last sync that went well: SyncNeeded until they are the ones set up.
+	SyncedData []SnapRAIDDisk `json:"synced_data,omitempty"`
 }
 
 // Seams for the tests.
@@ -240,10 +243,13 @@ func CheckSnapRAIDDisks(data, parity []string) error {
 	}
 	for _, path := range parity {
 		path = filepath.Clean(path)
-		// the parity file of an earlier setup is rewritten in place, so its room counts as free: without it, adding a disk to a full array was refused
+		// the parity file of an earlier setup is rewritten in place, so the room it holds counts as free: without it, adding a disk to a full array was refused.
+		// Its blocks, not its length: a sparse file holds less than it says.
 		need := mostUsed
 		if info, err := os.Stat(filepath.Join(path, "snapraid.parity")); err == nil {
-			need -= min(need, uint64(info.Size()))
+			if st, ok := info.Sys().(*syscall.Stat_t); ok {
+				need -= min(need, uint64(st.Blocks)*512)
+			}
 		}
 		if _, free, _, err := snapraidUsage(path); err == nil && free < need {
 			return fmt.Errorf("%w: %s", ErrSnapRAIDParitySize, path)
@@ -497,8 +503,7 @@ func SnapRAIDStatus() SnapRAIDState {
 		state.Config = &cfg
 		state.Missing = missingSnapRAIDDisks(cfg)
 		state.Unprotected = unprotectedSnapRAIDDisks(cfg, pools)
-		sync := f.Last["sync"]
-		state.SyncNeeded = !f.DataChangedAt.IsZero() && !(sync.OK && !sync.At.Before(f.DataChangedAt)) // a sync starts after the change: none runs while it is made
+		state.SyncNeeded = !f.DataChangedAt.IsZero() && !sameSnapRAIDData(cfg.Data, f.SyncedData)
 	}
 	return state
 }

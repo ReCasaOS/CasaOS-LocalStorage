@@ -355,7 +355,22 @@ func runSnapRAID(ctx context.Context, action string, opts SnapRAIDOptions, cfg S
 		}
 		result.OK = true
 	}
+	if action == "sync" && result.OK {
+		markSnapRAIDSynced(cfg.Data)
+	}
 	return finishSnapRAID(action, result)
+}
+
+// markSnapRAIDSynced keeps the disks a sync that went well covered: the disks of the run, which may be older than the setup if it changed meanwhile.
+func markSnapRAIDSynced(data []SnapRAIDDisk) {
+	snapraidMu.Lock()
+	defer snapraidMu.Unlock()
+	if f, ok := loadSnapRAID(); ok {
+		f.SyncedData = data
+		if err := saveSnapRAID(f); err != nil {
+			logger.Error("error when keeping the disks SnapRAID synced", zap.Error(err))
+		}
+	}
 }
 
 func finishSnapRAID(action string, result SnapRAIDResult) SnapRAIDResult {

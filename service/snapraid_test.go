@@ -696,10 +696,11 @@ func TestTheStoragesSnapRAIDHoldsAreKnown(t *testing.T) {
 // A disk merged into the pool after SnapRAID was set up is told as unprotected, on a box already in that state, and nothing is rewritten for it (CasaOS#329).
 func TestADiskMergedAfterTheSetupIsNotProtected(t *testing.T) {
 	box := newSnapRAIDBox(t)
-	if _, err := SetSnapRAID([]string{"/mnt/d1"}, []string{"/mnt/p1"}, nil, nil); err != nil {
+	cfg, err := SetSnapRAID([]string{"/mnt/d1"}, []string{"/mnt/p1"}, nil, nil)
+	if err != nil {
 		t.Fatal(err)
 	}
-	recordSnapRAID("sync", SnapRAIDResult{At: box.now, OK: true})
+	markSnapRAIDSynced(cfg.Data)
 	before, _ := os.ReadFile(snapraidConfPath())
 	box.pools = [][]string{{"/mnt/d1", "/mnt/d2/"}, {"/mnt/other"}}
 
@@ -733,21 +734,29 @@ func TestExtendingTheProtectionKeepsItsSetupAndNeedsASync(t *testing.T) {
 	if state := SnapRAIDStatus(); len(state.Unprotected) != 0 || !state.SyncNeeded {
 		t.Fatalf("after extending: %+v", state)
 	}
-	recordSnapRAID("sync", SnapRAIDResult{At: box.now.Add(time.Minute), OK: false})
+	// a sync that ran with the disks of before (it started while the setup changed) does not cover d2
+	markSnapRAIDSynced([]SnapRAIDDisk{{"d1", "/mnt/d1"}})
 	if !SnapRAIDStatus().SyncNeeded {
-		t.Fatal("a failed sync ended the need for one")
+		t.Fatal("a sync without d2 ended the need for one")
 	}
-	recordSnapRAID("sync", SnapRAIDResult{At: box.now.Add(2 * time.Minute), OK: true})
-	if SnapRAIDStatus().SyncNeeded {
-		t.Fatal("a sync went well and one is still needed")
+	box.outputs["diff"], box.codes["diff"] = strings.Replace(snapraidDiffOutput, "%d", "0", 1), 2
+	if result, _ := runSnapRAIDNow("sync", SnapRAIDOptions{}); !result.OK || SnapRAIDStatus().SyncNeeded {
+		t.Fatalf("a sync went well and one is still needed: %+v", result)
 	}
+	// a later sync that fails does not undo the one that went well
+	box.codes["sync"] = 1
+	if result, _ := runSnapRAIDNow("sync", SnapRAIDOptions{}); result.OK || SnapRAIDStatus().SyncNeeded {
+		t.Fatalf("a failed sync asks for a sync again: %+v", result)
+	}
+	box.codes["sync"] = 0
 	// the same disks again change nothing
 	if _, err := SetSnapRAID([]string{"/mnt/d1", "/mnt/d2"}, []string{"/mnt/p1"}, nil, nil); err != nil || SnapRAIDStatus().SyncNeeded {
 		t.Fatalf("same disks: %v", err)
 	}
 }
 
-// The parity file already on the parity disk is rewritten in place: its room counts, or a full array could never take another disk.
+// The parity file already on the parity disk is rewritten in place: the room it holds counts, or a full array could never take another disk. A sparse file holds
+// nothing.
 func TestTheParityFileAlreadyThereCountsAsRoom(t *testing.T) {
 	box := newSnapRAIDBox(t)
 	parity := t.TempDir()
@@ -765,7 +774,13 @@ func TestTheParityFileAlreadyThereCountsAsRoom(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Truncate(60); err != nil {
+	if err := f.Truncate(1 << 20); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSnapRAIDDisks([]string{"/mnt/d1", "/mnt/d2"}, []string{parity}); !errors.Is(err, ErrSnapRAIDParitySize) {
+		t.Fatalf("a sparse parity file counted: %v", err)
+	}
+	if _, err := f.WriteAt(make([]byte, 60), 0); err != nil { // one block on disk, more than the 30 missing
 		t.Fatal(err)
 	}
 	f.Close()
