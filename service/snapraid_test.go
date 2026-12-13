@@ -702,10 +702,10 @@ func TestADiskMergedAfterTheSetupIsNotProtected(t *testing.T) {
 	}
 	markSnapRAIDSynced(cfg.Data)
 	before, _ := os.ReadFile(snapraidConfPath())
-	box.pools = [][]string{{"/mnt/d1", "/mnt/d2/"}, {"/mnt/other"}}
+	box.pools = [][]string{{"/mnt/d1", "/mnt/d2/", "/mnt/p1"}, {"/mnt/other"}}
 
 	state := SnapRAIDStatus()
-	if !reflect.DeepEqual(state.Unprotected, []string{"/mnt/d2"}) || state.SyncNeeded {
+	if !reflect.DeepEqual(state.Unprotected, []string{"/mnt/d2", "/mnt/p1"}) || state.SyncNeeded {
 		t.Fatalf("state: unprotected %v, sync needed %v", state.Unprotected, state.SyncNeeded)
 	}
 	if after, _ := os.ReadFile(snapraidConfPath()); string(after) != string(before) {

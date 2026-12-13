@@ -471,9 +471,7 @@ func unprotectedSnapRAIDDisks(cfg SnapRAIDConfig, pools [][]string) []string {
 	for _, d := range cfg.Data {
 		held[filepath.Clean(d.Path)] = true
 	}
-	for _, p := range cfg.Parity {
-		held[filepath.Clean(p)] = true
-	}
+	// a parity disk that is also a branch of the pool holds files with no parity: it is not covered either
 	var out []string
 	for _, pool := range pools {
 		protected := false
