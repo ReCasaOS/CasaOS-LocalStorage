@@ -15,8 +15,10 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ReCasaOS/CasaOS-Common/utils/logger"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/pkg/config"
 	"github.com/shirou/gopsutil/v3/disk"
+	"go.uber.org/zap"
 )
 
 // Protecting the pooled disks with SnapRAID: one or two parity disks hold what is needed to rebuild a data disk that dies, and each data disk stays a plain
@@ -138,6 +140,7 @@ var (
 		}
 		merges, err := MyService.LocalStorage().GetMerges(nil)
 		if err != nil {
+			logger.Error("error when reading the merged storages: disks outside SnapRAID cannot be told", zap.Error(err))
 			return nil
 		}
 		pools := make([][]string, 0, len(merges))
@@ -246,7 +249,7 @@ func CheckSnapRAIDDisks(data, parity []string) error {
 		// the parity file of an earlier setup is rewritten in place, so the room it holds counts as free: without it, adding a disk to a full array was refused.
 		// Its blocks, not its length: a sparse file holds less than it says.
 		need := mostUsed
-		if info, err := os.Stat(filepath.Join(path, "snapraid.parity")); err == nil {
+		if info, err := os.Lstat(filepath.Join(path, "snapraid.parity")); err == nil && info.Mode().IsRegular() { // a link could point anywhere
 			if st, ok := info.Sys().(*syscall.Stat_t); ok {
 				need -= min(need, uint64(st.Blocks)*512)
 			}
