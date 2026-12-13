@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -37,6 +38,7 @@ type snapraidBox struct {
 	codes   map[string]int
 	mounts  map[string]string
 	now     time.Time
+	pools   [][]string
 }
 
 func newSnapRAIDBox(t *testing.T) *snapraidBox {
@@ -48,7 +50,8 @@ func newSnapRAIDBox(t *testing.T) *snapraidBox {
 		mounts:  map[string]string{"/mnt/d1": "8:1", "/mnt/d2": "8:17", "/mnt/p1": "8:33", "/mnt/p2": "8:49"},
 		now:     time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC),
 	}
-	savedDir, savedHas, savedMounts, savedUsage, savedExec, savedNotify, savedNow := snapraidDir, hasSnapRAID, snapraidMounts, snapraidUsage, snapraidExec, snapraidNotify, snapraidNow
+	savedDir, savedHas, savedMounts, savedUsage, savedExec, savedNotify, savedNow, savedPools := snapraidDir, hasSnapRAID, snapraidMounts, snapraidUsage, snapraidExec, snapraidNotify, snapraidNow, snapraidPools
+	snapraidPools = func() [][]string { return box.pools }
 	snapraidNow = func() time.Time { return box.now }
 	dir := t.TempDir()
 	snapraidDir = func() string { return dir }
@@ -78,7 +81,7 @@ func newSnapRAIDBox(t *testing.T) *snapraidBox {
 	}
 	snapraidJob, snapraidStop = nil, nil
 	t.Cleanup(func() {
-		snapraidDir, hasSnapRAID, snapraidMounts, snapraidUsage, snapraidExec, snapraidNotify, snapraidNow = savedDir, savedHas, savedMounts, savedUsage, savedExec, savedNotify, savedNow
+		snapraidDir, hasSnapRAID, snapraidMounts, snapraidUsage, snapraidExec, snapraidNotify, snapraidNow, snapraidPools = savedDir, savedHas, savedMounts, savedUsage, savedExec, savedNotify, savedNow, savedPools
 		snapraidJob, snapraidStop = nil, nil
 	})
 	return box
@@ -548,6 +551,84 @@ func TestTheRealSnapRAIDProtectsAndRestores(t *testing.T) {
 	}
 }
 
+// A disk added to a synced array with the real snapraid: d1 keeps its name and parity, the sync takes d2, and a file of d2 comes back from the parity (CasaOS#329).
+func TestTheRealSnapRAIDTakesADiskAddedLater(t *testing.T) {
+	if _, err := exec.LookPath("snapraid"); err != nil || os.Geteuid() != 0 {
+		t.Skip("needs snapraid and root (to mount tmpfs)")
+	}
+	root := t.TempDir()
+	mount := func(name string) string {
+		dir := filepath.Join(root, name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if out, err := exec.Command("mount", "-t", "tmpfs", "-o", "size=40m", "tmpfs", dir).CombinedOutput(); err != nil {
+			t.Skipf("no tmpfs: %v %s", err, out)
+		}
+		t.Cleanup(func() { _ = exec.Command("umount", dir).Run() })
+		return dir
+	}
+	d1, d2, p1 := mount("d1"), mount("d2"), mount("p1")
+	dir := t.TempDir()
+	savedDir, savedNotify, savedPools := snapraidDir, snapraidNotify, snapraidPools
+	snapraidDir = func() string { return dir }
+	snapraidNotify = func(string, SnapRAIDResult) {}
+	snapraidPools = func() [][]string { return [][]string{{d1, d2}} }
+	t.Cleanup(func() { snapraidDir, snapraidNotify, snapraidPools = savedDir, savedNotify, savedPools })
+
+	first := strings.Repeat("the data of the first disk ", 40000)
+	if err := os.WriteFile(filepath.Join(d1, "a.txt"), []byte(first), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SetSnapRAID([]string{d1}, []string{p1}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if result, err := runSnapRAIDNow("sync", SnapRAIDOptions{}); err != nil || !result.OK {
+		t.Fatalf("first sync: %+v %v", result, err)
+	}
+	second := strings.Repeat("written on the new disk ", 30000)
+	if err := os.WriteFile(filepath.Join(d2, "c.txt"), []byte(second), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if state := SnapRAIDStatus(); !reflect.DeepEqual(state.Unprotected, []string{d2}) {
+		t.Fatalf("d2 not told as unprotected: %+v", state)
+	}
+
+	cfg, err := SetSnapRAID([]string{d1, d2}, []string{p1}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []SnapRAIDDisk{{"d1", d1}, {"d2", d2}}; !reflect.DeepEqual(cfg.Data, want) {
+		t.Fatalf("names: %+v", cfg.Data)
+	}
+	if state := SnapRAIDStatus(); len(state.Unprotected) != 0 || !state.SyncNeeded {
+		t.Fatalf("after extending: %+v", state)
+	}
+	result, err := runSnapRAIDNow("diff", SnapRAIDOptions{})
+	if err != nil || !result.OK || result.Diff.Equal != 1 || result.Diff.Added != 1 || result.Diff.Removed != 0 {
+		t.Fatalf("diff after extending (a.txt equal, c.txt added): %+v %v", result.Diff, err)
+	}
+	if result, err = runSnapRAIDNow("sync", SnapRAIDOptions{}); err != nil || !result.OK {
+		t.Fatalf("sync after extending: %+v %v", result, err)
+	}
+	if SnapRAIDStatus().SyncNeeded {
+		t.Fatal("still asks for a sync")
+	}
+
+	if err := os.Remove(filepath.Join(d2, "c.txt")); err != nil {
+		t.Fatal(err)
+	}
+	if result, err = runSnapRAIDNow("fix", SnapRAIDOptions{Disk: "d2", Confirm: "d2"}); err != nil || !result.OK {
+		t.Fatalf("fix: %+v %v", result, err)
+	}
+	if got, err := os.ReadFile(filepath.Join(d2, "c.txt")); err != nil || string(got) != second {
+		t.Fatalf("c.txt came back as %d bytes, %v", len(got), err)
+	}
+	if got, err := os.ReadFile(filepath.Join(d1, "a.txt")); err != nil || string(got) != first {
+		t.Fatalf("a.txt changed: %d bytes, %v", len(got), err)
+	}
+}
+
 // The real snapraid's refusal of a disk whose files are all gone is recognised, and the sync past it goes through (CasaOS#212).
 func TestTheRealSnapRAIDRefusesAnEmptiedDiskUntilForceEmpty(t *testing.T) {
 	if _, err := exec.LookPath("snapraid"); err != nil || os.Geteuid() != 0 {
@@ -609,5 +690,86 @@ func TestTheStoragesSnapRAIDHoldsAreKnown(t *testing.T) {
 		if got := SnapRAIDUses(mount); got != want {
 			t.Errorf("%q: %v", mount, got)
 		}
+	}
+}
+
+// A disk merged into the pool after SnapRAID was set up is told as unprotected, on a box already in that state, and nothing is rewritten for it (CasaOS#329).
+func TestADiskMergedAfterTheSetupIsNotProtected(t *testing.T) {
+	box := newSnapRAIDBox(t)
+	if _, err := SetSnapRAID([]string{"/mnt/d1"}, []string{"/mnt/p1"}, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	recordSnapRAID("sync", SnapRAIDResult{At: box.now, OK: true})
+	before, _ := os.ReadFile(snapraidConfPath())
+	box.pools = [][]string{{"/mnt/d1", "/mnt/d2/"}, {"/mnt/other"}}
+
+	state := SnapRAIDStatus()
+	if !reflect.DeepEqual(state.Unprotected, []string{"/mnt/d2"}) || state.SyncNeeded {
+		t.Fatalf("state: unprotected %v, sync needed %v", state.Unprotected, state.SyncNeeded)
+	}
+	if after, _ := os.ReadFile(snapraidConfPath()); string(after) != string(before) {
+		t.Fatalf("snapraid.conf was rewritten:\n%s", after)
+	}
+}
+
+// Adding the disk keeps the names, the parity, the schedule and the guard, and the state asks for a sync until one goes well.
+func TestExtendingTheProtectionKeepsItsSetupAndNeedsASync(t *testing.T) {
+	box := newSnapRAIDBox(t)
+	hour, guard := 5, 7
+	if _, err := SetSnapRAID([]string{"/mnt/d1"}, []string{"/mnt/p1"}, &guard, &hour); err != nil {
+		t.Fatal(err)
+	}
+	recordSnapRAID("sync", SnapRAIDResult{At: box.now, OK: true})
+	box.pools = [][]string{{"/mnt/d1", "/mnt/d2"}}
+
+	box.now = box.now.Add(time.Hour)
+	cfg, err := SetSnapRAID([]string{"/mnt/d1", "/mnt/d2"}, []string{"/mnt/p1"}, nil, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []SnapRAIDDisk{{"d1", "/mnt/d1"}, {"d2", "/mnt/d2"}}; !reflect.DeepEqual(cfg.Data, want) || cfg.Hour != 5 || cfg.MaxRemoved != 7 {
+		t.Fatalf("config: %+v", cfg)
+	}
+	if state := SnapRAIDStatus(); len(state.Unprotected) != 0 || !state.SyncNeeded {
+		t.Fatalf("after extending: %+v", state)
+	}
+	recordSnapRAID("sync", SnapRAIDResult{At: box.now.Add(time.Minute), OK: false})
+	if !SnapRAIDStatus().SyncNeeded {
+		t.Fatal("a failed sync ended the need for one")
+	}
+	recordSnapRAID("sync", SnapRAIDResult{At: box.now.Add(2 * time.Minute), OK: true})
+	if SnapRAIDStatus().SyncNeeded {
+		t.Fatal("a sync went well and one is still needed")
+	}
+	// the same disks again change nothing
+	if _, err := SetSnapRAID([]string{"/mnt/d1", "/mnt/d2"}, []string{"/mnt/p1"}, nil, nil); err != nil || SnapRAIDStatus().SyncNeeded {
+		t.Fatalf("same disks: %v", err)
+	}
+}
+
+// The parity file already on the parity disk is rewritten in place: its room counts, or a full array could never take another disk.
+func TestTheParityFileAlreadyThereCountsAsRoom(t *testing.T) {
+	box := newSnapRAIDBox(t)
+	parity := t.TempDir()
+	box.mounts[parity] = "8:65"
+	snapraidUsage = func(path string) (uint64, uint64, uint64, error) {
+		if path == parity {
+			return 100, 20, 80, nil // a parity file of 60 and a bit more
+		}
+		return 100, 50, 50, nil
+	}
+	if err := CheckSnapRAIDDisks([]string{"/mnt/d1", "/mnt/d2"}, []string{parity}); !errors.Is(err, ErrSnapRAIDParitySize) {
+		t.Fatalf("no parity file yet: %v", err)
+	}
+	f, err := os.Create(filepath.Join(parity, "snapraid.parity"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Truncate(60); err != nil {
+		t.Fatal(err)
+	}
+	f.Close()
+	if err := CheckSnapRAIDDisks([]string{"/mnt/d1", "/mnt/d2"}, []string{parity}); err != nil {
+		t.Fatalf("with its parity file: %v", err)
 	}
 }

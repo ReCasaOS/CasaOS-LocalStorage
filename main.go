@@ -183,6 +183,11 @@ func main() {
 		}
 	}
 
+	// a disk merged after SnapRAID was set up has no parity: said at start, shown by the dashboard, never added behind the owner's back (CasaOS#329)
+	if unprotected := service.SnapRAIDStatus().Unprotected; len(unprotected) > 0 {
+		logger.Info("disks of the protected merged storage are not in SnapRAID: their files have no parity", zap.Strings("disks", unprotected))
+	}
+
 	// the nightly SnapRAID sync (and the Sunday scrub) when one is set up; each hour asks whether it is time
 	if _, err := crontab.AddFunc("0 0 * * * *", func() { service.RunSnapRAIDSchedule(time.Now()) }); err != nil {
 		logger.Error("crontab add func error", zap.Error(err))
