@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/ReCasaOS/CasaOS-Common/utils/appdata"
 	"github.com/ReCasaOS/CasaOS-Common/utils/file"
 )
 
@@ -28,6 +29,11 @@ func EnsureDefaultDirectories(root string) error {
 
 	var errs []error
 	for _, relativePath := range defaultDirectoryPaths {
+		if filepath.Clean(root) == "/DATA" && relativePath == "AppData" && appdata.ReadSystemPolicy().State != appdata.Legacy {
+			// A managed target is created only during controlled enrollment.
+			// Normal startup must never create a bare replacement.
+			continue
+		}
 		path := filepath.Join(root, relativePath)
 		if err := ensureDefaultDirectory(path); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", path, err))

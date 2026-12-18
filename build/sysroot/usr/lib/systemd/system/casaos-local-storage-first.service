@@ -1,6 +1,7 @@
 [Unit]
 Description=Restore CasaOS storage layout before containers start
 Before=docker.service
+Before=docker.socket casaos-app-management.service casaos.service smbd.service smb.service systemd-user-sessions.service
 
 [Service]
 # The mergerfs process of /DATA is started from here. Stopping or updating this

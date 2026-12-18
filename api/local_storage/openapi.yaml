@@ -45,6 +45,45 @@ security:
   - access_token: []
 
 paths:
+  /appdata:
+    get:
+      summary: Read AppData directory placement status
+      description: Owner-only diagnostics. Activation is unavailable until the coordinated component bundle is verified.
+      operationId: getAppData
+      tags:
+        - Mount methods
+      responses:
+        "200":
+          description: Directory placement status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppDataPlan"
+        "403":
+          $ref: "#/components/responses/ResponseForbidden"
+  /appdata/validate:
+    post:
+      summary: Validate a candidate AppData directory without changing storage
+      operationId: validateAppData
+      tags:
+        - Mount methods
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AppDataProposal"
+      responses:
+        "200":
+          description: Read-only assessment
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AppDataPlan"
+        "400":
+          $ref: "#/components/responses/ResponseBadRequest"
+        "403":
+          $ref: "#/components/responses/ResponseForbidden"
   /merge:
     get:
       summary: Get merges
@@ -413,6 +452,71 @@ components:
             message: "Service Unavailable"
 
   schemas:
+    AppDataProposal:
+      type: object
+      additionalProperties: false
+      required: [volume_uuid, root, expected_generation]
+      properties:
+        volume_uuid:
+          type: string
+          minLength: 1
+          maxLength: 128
+        root:
+          type: string
+          minLength: 1
+          maxLength: 4096
+        expected_generation:
+          type: integer
+          format: int64
+          minimum: 0
+    AppDataPlan:
+      type: object
+      required: [mode, logical_path, generation, state, can_activate, migration_required, required_actions]
+      properties:
+        mode:
+          type: string
+          enum: [legacy, managed]
+        logical_path:
+          type: string
+        configured_root:
+          type: string
+        mount_point:
+          type: string
+        filesystem_uuid:
+          type: string
+        filesystem_type:
+          type: string
+        generation:
+          type: integer
+          format: int64
+        state:
+          type: string
+        reason:
+          type: string
+        can_activate:
+          type: boolean
+        migration_required:
+          type: boolean
+        required_actions:
+          type: array
+          items:
+            type: string
+        references:
+          type: array
+          description: Observed stored container binds. This list is advisory and may be incomplete.
+          items:
+            type: object
+            properties:
+              container:
+                type: string
+              source:
+                type: string
+              target:
+                type: string
+              read_only:
+                type: boolean
+              relation:
+                type: string
     BaseResponse:
       properties:
         message:

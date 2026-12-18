@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/ReCasaOS/CasaOS-Common/utils/appdata"
 	"github.com/ReCasaOS/CasaOS-Common/utils/constants"
 	"github.com/moby/sys/mountinfo"
 )
@@ -98,6 +99,9 @@ func (s *LocalStorageService) mountsAtOrBelow(mountPoint string) ([]*mountinfo.I
 // leftover bind mount): renaming around a mount is not something to try on
 // someone's data.
 func (s *LocalStorageService) setAsideForRestoreLocked(mountPoint string) (string, error) {
+	if mountPoint == "/DATA" && appdata.ReadSystemPolicy().State != appdata.Legacy {
+		return "", errors.New("managed AppData prevents automatically setting aside /DATA entries")
+	}
 	if s._setAsides[mountPoint] >= maxSetAsidesPerMountPoint {
 		return "", fmt.Errorf("the contents of %s were already set aside %d times since the service started", mountPoint, maxSetAsidesPerMountPoint)
 	}
