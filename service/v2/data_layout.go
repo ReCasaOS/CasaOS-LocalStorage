@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/ReCasaOS/CasaOS-Common/utils/appdata"
 	"github.com/ReCasaOS/CasaOS-Common/utils/constants"
 	"github.com/ReCasaOS/CasaOS-Common/utils/file"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/codegen"
@@ -70,6 +71,10 @@ func (s *LocalStorageService) ensureAppDataCompatibilityMount(merge *model2.Merg
 	if !usesExternalDataBranches(merge) {
 		return nil
 	}
+	if appdata.ReadSystemPolicy().State != appdata.Legacy {
+		// Managed AppData is restored by storage-first after the parent mount.
+		return nil
+	}
 
 	source := systemAppDataPath()
 	target := dataAppDataMountPoint()
@@ -114,6 +119,9 @@ func (s *LocalStorageService) unmountIfPresent(mountPoint string) error {
 }
 
 func (s *LocalStorageService) unmountAppDataCompatibilityMount() error {
+	if appdata.ReadSystemPolicy().State != appdata.Legacy {
+		return errors.New("managed AppData must not be detached by merge operations")
+	}
 	source := systemAppDataPath()
 	target := dataAppDataMountPoint()
 	mounts, err := s.rawMountsAt(target)
@@ -176,6 +184,9 @@ func ensureDirectory(path string) error {
 func (s *LocalStorageService) PrepareExternalDataRoot(mountPoint string) error {
 	if mountPoint != common.DefaultMountPoint {
 		return fmt.Errorf("external data root preparation only supports %s", common.DefaultMountPoint)
+	}
+	if appdata.ReadSystemPolicy().State != appdata.Legacy {
+		return errors.New("managed AppData requires an offline storage layout change")
 	}
 	return prepareDataRoots(constants.DefaultFilePath, mountPoint)
 }
@@ -348,6 +359,9 @@ func restoreSystemDataRoot() error {
 // restores the original system-data directory, and only then removes the
 // merge record from the database.
 func (s *LocalStorageService) RemoveMerge(mountPoint string) error {
+	if mountPoint == common.DefaultMountPoint && appdata.ReadSystemPolicy().State != appdata.Legacy {
+		return errors.New("managed AppData requires an offline storage layout change")
+	}
 	merge, err := s.GetFirstMergeFromDB(mountPoint)
 	if err != nil {
 		return err

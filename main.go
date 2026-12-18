@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/ReCasaOS/CasaOS-Common/model"
+	"github.com/ReCasaOS/CasaOS-Common/utils/appdata"
 	util_http "github.com/ReCasaOS/CasaOS-Common/utils/http"
 	"github.com/ReCasaOS/CasaOS-Common/utils/logger"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/codegen/message_bus"
@@ -53,11 +54,24 @@ func init() {
 
 	versionFlag := flag.Bool("v", false, "version")
 	initFlag := flag.Bool("init", false, "init local-storage config")
+	appDataCheckFlag := flag.Bool("check-appdata", false, "verify the AppData mount before starting Docker")
 
 	flag.Parse()
 
 	if *versionFlag {
 		fmt.Printf("v%s\n", common.Version)
+		os.Exit(0)
+	}
+
+	if *appDataCheckFlag {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		lease, err := appdata.CheckReady(ctx)
+		cancel()
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		lease.Close()
 		os.Exit(0)
 	}
 
@@ -97,6 +111,10 @@ func init() {
 		}
 		if len(notRestored) > 0 {
 			logger.Error("the storage is not all back: Docker is not started", zap.Strings("not restored", notRestored))
+			os.Exit(1)
+		}
+		if err := service.MyService.LocalStorage().RestoreManagedAppData(context.Background()); err != nil {
+			logger.Error("managed AppData could not be restored", zap.Error(err))
 			os.Exit(1)
 		}
 		os.Exit(0)
