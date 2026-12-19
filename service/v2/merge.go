@@ -128,17 +128,28 @@ func (s *LocalStorageService) createMergeLocked(merge *model2.Merge) error {
 
 	// create a new merge by mounting mergerfs
 	source := strings.Join(sources, ":")
-	if _, err := s.Mount(codegen.Mount{
+	options, err := mergeMountOptions(merge)
+	if err != nil {
+		return err
+	}
+	// Bootstrap CasaOS's required directories using the historical threshold.
+	// A persisted high threshold could otherwise prevent creating a missing
+	// directory on a nearly full /DATA, making storage restoration fail.
+	if merge.MountPoint == common.DefaultMountPoint {
+		options = nil
+	}
+	if _, err := s.mountLocked(codegen.Mount{
 		MountPoint: merge.MountPoint,
 		Fstype:     &merge.FSType,
 		Source:     &source,
+		Options:    options,
 	}); err != nil {
 		logger.Error("failed to mount mergerfs", zap.Error(err), zap.String("mountPoint", merge.MountPoint), zap.String("source", source))
 		return err
 	}
 	if err := s.ensureAppDataCompatibilityMount(merge); err != nil {
 		logger.Error("failed to expose system AppData at /DATA/AppData", zap.Error(err), zap.String("mountPoint", merge.MountPoint))
-		if unmountErr := s.Umount(merge.MountPoint); unmountErr != nil && !errors.Is(unmountErr, ErrNotMounted) {
+		if unmountErr := s.umountLocked(merge.MountPoint); unmountErr != nil && !errors.Is(unmountErr, ErrNotMounted) {
 			logger.Error("failed to roll back mergerfs mount after AppData setup failure", zap.Error(unmountErr), zap.String("mountPoint", merge.MountPoint))
 		}
 		return err
@@ -151,13 +162,14 @@ func (s *LocalStorageService) createMergeLocked(merge *model2.Merge) error {
 					logger.Error("failed to roll back AppData compatibility mount", zap.Error(unmountErr), zap.String("mountPoint", merge.MountPoint))
 				}
 			}
-			if unmountErr := s.Umount(merge.MountPoint); unmountErr != nil && !errors.Is(unmountErr, ErrNotMounted) {
+			if unmountErr := s.umountLocked(merge.MountPoint); unmountErr != nil && !errors.Is(unmountErr, ErrNotMounted) {
 				logger.Error("failed to roll back mergerfs mount after default directory setup failure", zap.Error(unmountErr), zap.String("mountPoint", merge.MountPoint))
 			}
 			return err
 		}
 	}
 
+	s.restoreMergeSettingLocked(merge)
 	return nil
 }
 
@@ -165,6 +177,33 @@ func (s *LocalStorageService) UpdateMerge(merge *model2.Merge) error {
 	s._mergeMu.Lock()
 	defer s._mergeMu.Unlock()
 	return s.updateMergeLocked(merge)
+}
+
+// SaveMergeSources keeps the topology change and its database update under the
+// same lock as runtime settings and the background mount reconciler.
+func (s *LocalStorageService) SaveMergeSources(merge *model2.Merge) error {
+	s._mergeMu.Lock()
+	defer s._mergeMu.Unlock()
+	current, err := s.GetFirstMergeFromDB(merge.MountPoint)
+	if err != nil {
+		return err
+	}
+	if merge.ID == 0 {
+		if current != nil {
+			return ErrMergeMountPointAlreadyExists
+		}
+		if err := s.createMergeLocked(merge); err != nil {
+			return err
+		}
+		return s.CreateMergeInDB(merge)
+	}
+	if current == nil || current.ID != merge.ID {
+		return ErrMergeMountPointDoesNotExist
+	}
+	if err := s.updateMergeLocked(merge); err != nil {
+		return err
+	}
+	return s.UpdateMergeSourcesInDB(merge)
 }
 
 func (s *LocalStorageService) updateMergeLocked(merge *model2.Merge) error {

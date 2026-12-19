@@ -14,8 +14,10 @@ type Merge struct {
 	MountPoint     string    `json:"mount_point" gorm:"uniqueIndex,check:mount_point<>''"`
 	SourceBasePath *string   `json:"source_base_path"`
 	SourceVolumes  []*Volume `json:"source_volumes" gorm:"many2many:o_merge_disk;"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	// nil retains the historical default and does not override an existing live mount.
+	MinFreeSpaceBytes *int64    `json:"min_free_space_bytes"`
+	CreatedAt         time.Time `json:"created_at"`
+	UpdatedAt         time.Time `json:"updated_at"`
 }
 
 func (p *Merge) TableName() string {

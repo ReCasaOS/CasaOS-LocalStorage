@@ -59,6 +59,12 @@ func (s *LocalStorageService) GetMounts(params codegen.GetMountsParams) ([]codeg
 }
 
 func (s *LocalStorageService) Mount(m codegen.Mount) (*codegen.Mount, error) {
+	s._mergeMu.Lock()
+	defer s._mergeMu.Unlock()
+	return s.mountLocked(m)
+}
+
+func (s *LocalStorageService) mountLocked(m codegen.Mount) (*codegen.Mount, error) {
 	m = *fs.PreMountAll(m)
 
 	// check if mountpoint is already mounted
@@ -113,6 +119,21 @@ func (s *LocalStorageService) Mount(m codegen.Mount) (*codegen.Mount, error) {
 }
 
 func (s *LocalStorageService) Umount(mountpoint string) error {
+	s._mergeMu.Lock()
+	defer s._mergeMu.Unlock()
+	return s.umountLocked(mountpoint)
+}
+
+func (s *LocalStorageService) ReplaceMount(mountpoint string, m codegen.Mount) (*codegen.Mount, error) {
+	s._mergeMu.Lock()
+	defer s._mergeMu.Unlock()
+	if err := s.umountLocked(mountpoint); err != nil && !errors.Is(err, ErrNotMounted) {
+		return nil, err
+	}
+	return s.mountLocked(m)
+}
+
+func (s *LocalStorageService) umountLocked(mountpoint string) error {
 	// check if mountpoint is already mounted
 	results, err := s.GetMounts(codegen.GetMountsParams{
 		MountPoint: &mountpoint,

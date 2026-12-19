@@ -132,34 +132,12 @@ func (s *LocalStorage) SetMerge(ctx echo.Context) error {
 			FSType:     fstype,
 			MountPoint: m.MountPoint,
 		}
-		applyMergeSources(merge, m.SourceBasePath, m.SourceVolumeUuids, sourceVolumes)
-
-		if err := service.MyService.LocalStorage().CreateMerge(merge); err != nil {
-
-			message := err.Error()
-			logger.Error("failed to create merge", zap.Error(err), zap.String("mount point", m.MountPoint))
-			return ctx.JSON(http.StatusInternalServerError, codegen.BaseResponse{Message: &message})
-		}
-
-		if err := service.MyService.LocalStorage().CreateMergeInDB(merge); err != nil {
-			logger.Error("failed to create merge in database", zap.Error(err), zap.String("mount point", m.MountPoint))
-			message := err.Error()
-			return ctx.JSON(http.StatusInternalServerError, codegen.BaseResponse{Message: &message})
-		}
-	} else {
-		applyMergeSources(merge, m.SourceBasePath, m.SourceVolumeUuids, sourceVolumes)
-
-		if err := service.MyService.LocalStorage().UpdateMerge(merge); err != nil {
-			message := err.Error()
-			logger.Error("failed to update merge", zap.Error(err), zap.String("mount point", m.MountPoint))
-			return ctx.JSON(http.StatusInternalServerError, codegen.BaseResponse{Message: &message})
-		}
-
-		if err := service.MyService.LocalStorage().UpdateMergeSourcesInDB(merge); err != nil {
-			message := err.Error()
-			logger.Error("failed to update merge sources in database", zap.Error(err), zap.String("mount point", m.MountPoint))
-			return ctx.JSON(http.StatusInternalServerError, codegen.BaseResponse{Message: &message})
-		}
+	}
+	applyMergeSources(merge, m.SourceBasePath, m.SourceVolumeUuids, sourceVolumes)
+	if err := service.MyService.LocalStorage().SaveMergeSources(merge); err != nil {
+		message := err.Error()
+		logger.Error("failed to save merge sources", zap.Error(err), zap.String("mount point", m.MountPoint))
+		return ctx.JSON(http.StatusInternalServerError, codegen.BaseResponse{Message: &message})
 	}
 	if err := enableMergerFSConfig(); err != nil {
 		message := err.Error()

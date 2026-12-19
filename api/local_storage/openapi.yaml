@@ -88,6 +88,64 @@ paths:
           $ref: "#/components/responses/SetMergeResponseOK"
         "503":
           $ref: "#/components/responses/ResponseServiceUnavailable"
+  /merge/{id}/settings:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      summary: Read the persisted and effective MergerFS minimum free space
+      operationId: getMergeSettings
+      tags:
+        - Merge methods
+      responses:
+        "200":
+          description: Current settings; effective_bytes is null if runtime access is unavailable
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MergeSettings"
+        "403":
+          $ref: "#/components/responses/ResponseForbidden"
+        "404":
+          $ref: "#/components/responses/ResponseNotFound"
+    put:
+      summary: Apply and persist minimum free space for an existing MergerFS pool
+      operationId: setMergeSettings
+      tags:
+        - Merge methods
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [min_free_space_bytes]
+              properties:
+                min_free_space_bytes:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  maximum: 9007199254740991
+      responses:
+        "200":
+          description: Verified and persisted settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/MergeSettings"
+        "400":
+          $ref: "#/components/responses/ResponseBadRequest"
+        "403":
+          $ref: "#/components/responses/ResponseForbidden"
+        "404":
+          $ref: "#/components/responses/ResponseNotFound"
+        "503":
+          $ref: "#/components/responses/ResponseServiceUnavailable"
   /merge/init:
     get:
       summary: Get merge initialization status
@@ -436,6 +494,22 @@ components:
         - "error"
       default: "initialized state"
       example: "initialized"
+    MergeSettings:
+      type: object
+      required: [persisted_bytes, effective_bytes, default_bytes, runtime_available]
+      properties:
+        persisted_bytes:
+          type: integer
+          format: int64
+        effective_bytes:
+          type: integer
+          format: int64
+          nullable: true
+        default_bytes:
+          type: integer
+          format: int64
+        runtime_available:
+          type: boolean
     Merge:
       type: object
       required:
