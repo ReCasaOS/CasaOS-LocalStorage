@@ -260,8 +260,8 @@ func TestKeptDataComesBackAtBoot(t *testing.T) {
 			if err := disk.DeleteMountPointFromDB(loops[0], point); err != nil {
 				t.Fatal(err)
 			}
-			if err := disk.DeleteMountPointFromDB("/dev/not-there", ""); err != nil {
-				t.Fatal(err)
+			if err := disk.DeleteMountPointFromDB("/dev/not-there", "/media/Another"); err == nil {
+				t.Error("a device that cannot be read: its storage said to be forgotten")
 			}
 			if got := known(); got != "/media/Another" {
 				t.Errorf("removing the storage left %q", got)

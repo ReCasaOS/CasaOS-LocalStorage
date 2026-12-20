@@ -180,6 +180,20 @@ func (s adoptStubDisk) SaveMountPointToDB(m model2.Volume) error {
 	return errStub
 }
 
+// relocatingStubDisk mounts on another folder than the one asked, as the helper does when that one is taken.
+type relocatingStubDisk struct {
+	adoptStubDisk
+	other model1.LSBLKModel
+}
+
+func (s relocatingStubDisk) LSBLK(bool) []model1.LSBLKModel {
+	other := s.other
+	if len(*s.did) > 0 {
+		other.MountPoint = "/media/Kept-moved"
+	}
+	return []model1.LSBLKModel{other}
+}
+
 func TestKeepingADiskWithABtrfsOfSeveralDisks(t *testing.T) {
 	logger.LogInitConsoleOnly()
 	disk := wholeDisk("/dev/sdo", "", part("/dev/sdo1", "btrfs", ""))
@@ -199,6 +213,15 @@ func TestKeepingADiskWithABtrfsOfSeveralDisks(t *testing.T) {
 	if add(); len(did) < 2 || did[1] != "record elsewhere on /media/Kept" {
 		t.Errorf("did %v, want it recorded where it was mounted", did)
 	}
+
+	// mounted elsewhere than asked, and shown on its other disk
+	shown := part("/dev/sdr1", "btrfs", "")
+	shown.UUID = "elsewhere"
+	useStubDisk(t, relocatingStubDisk{adoptStubDisk{eraseStubDisk{info: map[string]model1.LSBLKModel{"/dev/sdo": disk, "/dev/sdo1": disk.Children[0]}, did: &did}}, shown})
+	if add(); len(did) < 2 || did[1] != "record elsewhere on /media/Kept-moved" {
+		t.Errorf("did %v, want it recorded where it really is", did)
+	}
+	useStubDisk(t, adoptStubDisk{eraseStubDisk{info: map[string]model1.LSBLKModel{"/dev/sdo": disk, "/dev/sdo1": disk.Children[0]}, did: &did}})
 
 	was := service.DeviceBusy
 	service.DeviceBusy = func(path string) bool { return path == "/dev/sdo1" }

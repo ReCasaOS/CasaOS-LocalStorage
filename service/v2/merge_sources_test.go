@@ -1,6 +1,9 @@
 package v2
 
 import (
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/ReCasaOS/CasaOS-LocalStorage/service/model"
@@ -24,5 +27,17 @@ func TestASourceIsLookedForOnEveryDevice(t *testing.T) {
 		if got := mountedOnADevice(devices, &model.Volume{UUID: uuid, MountPoint: c.mountPoint}); got != c.want {
 			t.Errorf("%s on %s: %v, want %v", uuid, c.mountPoint, got, c.want)
 		}
+	}
+}
+
+// Unknown is not unmounted: a merge must not go on without its sources because lsblk failed once.
+func TestSourcesAreNotDroppedWhenTheDevicesCannotBeRead(t *testing.T) {
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "lsblk"), []byte("#!/bin/sh\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin)
+	if _, err := excludeVolumesWithWrongMountPointAndUUID([]*model.Volume{{UUID: "a", MountPoint: "/media/A"}}); !errors.Is(err, ErrDevicesNotRead) {
+		t.Errorf("got %v, want ErrDevicesNotRead", err)
 	}
 }

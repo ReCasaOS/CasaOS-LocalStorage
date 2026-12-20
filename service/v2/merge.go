@@ -25,6 +25,7 @@ var (
 	ErrMergeMountPointDoesNotExist   = errors.New("merge mount point does not exist")
 	ErrMergeMountPointSourceConflict = errors.New("source mount point should not be a child path of the merge mount point")
 	ErrMergeHasNoSources             = errors.New("a merge must have at least one source")
+	ErrDevicesNotRead                = errors.New("the disks could not be read")
 	ErrNilReference                  = errors.New("reference is nil")
 )
 
@@ -102,7 +103,10 @@ func (s *LocalStorageService) createMergeLocked(merge *model2.Merge) error {
 		return err
 	}
 
-	mountedSourceVolumes := excludeVolumesWithWrongMountPointAndUUID(merge.SourceVolumes)
+	mountedSourceVolumes, err := excludeVolumesWithWrongMountPointAndUUID(merge.SourceVolumes)
+	if err != nil {
+		return err
+	}
 	mountMerge := *merge
 	mountMerge.SourceVolumes = mountedSourceVolumes
 
@@ -215,7 +219,10 @@ func (s *LocalStorageService) updateMergeLocked(merge *model2.Merge) error {
 		return ErrMergeMountPointDoesNotExist
 	}
 
-	mountedSourceVolumes := excludeVolumesWithWrongMountPointAndUUID(merge.SourceVolumes)
+	mountedSourceVolumes, err := excludeVolumesWithWrongMountPointAndUUID(merge.SourceVolumes)
+	if err != nil {
+		return err
+	}
 	mountMerge := *merge
 	mountMerge.SourceVolumes = mountedSourceVolumes
 
@@ -495,15 +502,21 @@ func mountPointContents(mountPoint string) string {
 }
 
 // filter out any volume that are not mounted based on its UUID and mount point (in reality, could have a different disk mounted on the same path)
-func excludeVolumesWithWrongMountPointAndUUID(volumes []*model2.Volume) []*model2.Volume {
+func excludeVolumesWithWrongMountPointAndUUID(volumes []*model2.Volume) ([]*model2.Volume, error) {
+	if len(volumes) == 0 {
+		return nil, nil
+	}
 	devices := gjson.GetBytes(command.ExecLSBLK(), "blockdevices")
+	if len(devices.Array()) == 0 { // unknown is not unmounted: the merge would go on without these volumes
+		return nil, ErrDevicesNotRead
+	}
 	return filterVolumes(volumes, func(v *model2.Volume) bool {
 		if !mountedOnADevice(devices, v) {
 			logger.Error("the volume is not mounted on its mount point", zap.Any("volume", v))
 			return false
 		}
 		return true
-	})
+	}), nil
 }
 
 // mountedOnADevice looks at every device: the disks of a Btrfs filesystem share its UUID, and lsblk shows the mount on one of them only.

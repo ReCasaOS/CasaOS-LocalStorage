@@ -494,7 +494,11 @@ func (d *diskService) UpdateMountPointInDB(m model2.Volume) error {
 
 func (d *diskService) DeleteMountPointFromDB(path, mountPoint string) error {
 	// asked of the device itself: partx, which reads partitions, refuses a disk that holds its filesystem without any, and the storage came back at the next boot
-	f := model2.Volume{MountPoint: mountPoint, UUID: d.GetDiskInfo(path).UUID}
+	info := d.GetDiskInfo(path)
+	if info.Path == "" { // not read: the mount point alone could be the one of another storage
+		return fmt.Errorf("%s could not be read, its storage is still known", path)
+	}
+	f := model2.Volume{MountPoint: mountPoint, UUID: info.UUID}
 	if f.MountPoint == "" && f.UUID == "" { // no condition at all: the first storage of the list would go
 		return nil
 	}
@@ -651,7 +655,9 @@ func (d *diskService) CheckSerialDiskMount() []string {
 					continue // its mount point stays known, for the next boot
 				}
 				// lsblk shows a Btrfs filesystem of several disks on one of them only
-				actual = mountPoint
+				if actual = FilesystemMountPoint(blkChild.UUID, d.LSBLK(false)); actual == "" {
+					actual = mountPoint
+				}
 			}
 			mountPoint = actual
 

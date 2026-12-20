@@ -5,7 +5,6 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"slices"
 	"sort"
 	"strings"
 
@@ -96,11 +95,18 @@ func InBtrfsMirror(uuid string) bool {
 	return ok
 }
 
-// FilesystemMounted says whether a disk of list shows the filesystem uuid mounted: the disks of a Btrfs filesystem share it, and one that came back is not held.
-func FilesystemMounted(uuid string, list []model.LSBLKModel) bool {
-	return uuid != "" && slices.ContainsFunc(list, func(d model.LSBLKModel) bool {
-		return WalkDisk(d, 5, func(b model.LSBLKModel) bool { return b.UUID == uuid && b.MountPoint != "" }) != nil
-	})
+// FilesystemMountPoint is where a disk of list shows the filesystem uuid mounted, "" when none does: the disks of a Btrfs filesystem share it, lsblk shows the mount on
+// one of them only, and the kernel does not hold one that came back.
+func FilesystemMountPoint(uuid string, list []model.LSBLKModel) string {
+	if uuid == "" {
+		return ""
+	}
+	for _, d := range list {
+		if b := WalkDisk(d, 5, func(b model.LSBLKModel) bool { return b.UUID == uuid && b.MountPoint != "" }); b != nil {
+			return b.MountPoint
+		}
+	}
+	return ""
 }
 
 // InUnmountedBtrfsMirror says whether disk is in a mirror ReCasaOS made whose disks are all in list and which is not mounted: it only has to be mounted. Beside a
@@ -112,7 +118,7 @@ func InUnmountedBtrfsMirror(disk model.LSBLKModel, list []model.LSBLKModel) bool
 	}
 	return WalkDisk(disk, 5, func(b model.LSBLKModel) bool {
 		mirror, ours := state[b.UUID]
-		return ours && !FilesystemMounted(b.UUID, list) && !btrfsMissingMembers(list, map[string]btrfsMirror{b.UUID: mirror})
+		return ours && FilesystemMountPoint(b.UUID, list) == "" && !btrfsMissingMembers(list, map[string]btrfsMirror{b.UUID: mirror})
 	}) != nil
 }
 

@@ -17,6 +17,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/ReCasaOS/CasaOS-Common/model"
@@ -32,6 +33,9 @@ import (
 )
 
 const storageLabelMaxLength = 16
+
+// keepMu is held while the filesystems of a disk are mounted as they are.
+var keepMu sync.Mutex
 
 var storageLabelPattern = regexp.MustCompile(`^[A-Za-z0-9_]+$`)
 
@@ -238,11 +242,14 @@ func PostAddStorage(ctx echo.Context) error {
 	message := ""
 	var mounted []model1.LSBLKModel
 	if !format {
+		// two disks of one Btrfs filesystem added at the same time: the second one has to see the first one mounted
+		keepMu.Lock()
+		defer keepMu.Unlock()
 		mounted = service.MyService.Disk().LSBLK(false)
 	}
 	for _, blkChild := range currentDisk.Children {
 		// another disk of a Btrfs filesystem that is already a storage: mounted twice, it would be one storage recorded over the other
-		if !format && blkChild.FsType == "btrfs" && (service.DeviceBusy(blkChild.Path) || service.FilesystemMounted(blkChild.UUID, mounted)) {
+		if !format && blkChild.FsType == "btrfs" && (service.DeviceBusy(blkChild.Path) || service.FilesystemMountPoint(blkChild.UUID, mounted) != "") {
 			message += blkChild.Path + "\n"
 			continue
 		}
@@ -274,6 +281,9 @@ func mountStorage(blkChild model1.LSBLKModel, name string) bool {
 	}
 
 	// lsblk shows a Btrfs filesystem of several disks on one of them only, which may be another one
+	if b.MountPoint == "" {
+		b.MountPoint = service.FilesystemMountPoint(b.UUID, service.MyService.Disk().LSBLK(false))
+	}
 	if b.MountPoint == "" {
 		b.MountPoint = mountPoint
 	}
