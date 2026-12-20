@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"sync"
 
 	"github.com/ReCasaOS/CasaOS-Common/model"
 	"github.com/ReCasaOS/CasaOS-Common/utils/common_err"
@@ -39,6 +40,30 @@ func systemDrive(devices []service.StorageDevice, disks []model1.LSBLKModel) fun
 	return func(d service.StorageDevice) bool { return !ok || d.Disk.Path == hidden.Path }
 }
 
+var holdDisksLock sync.Mutex
+
+// holdDisks puts the mark of formatting, removing and the RAID changes on every path, or on none when one is taken.
+// shortcut: those other handlers read and write diskMap without this lock, move them here to make every mark safe against the others.
+func holdDisks(paths ...string) (release func(), ok bool) {
+	holdDisksLock.Lock()
+	defer holdDisksLock.Unlock()
+	for _, path := range paths {
+		if _, taken := diskMap[path]; taken {
+			return nil, false
+		}
+	}
+	for _, path := range paths {
+		diskMap[path] = "busying"
+	}
+	return func() {
+		holdDisksLock.Lock()
+		defer holdDisksLock.Unlock()
+		for _, path := range paths {
+			delete(diskMap, path)
+		}
+	}, true
+}
+
 // PutExt4Reserved changes the share of an ext2/3/4 data filesystem kept for root: {"uuid": "...", "percent": 0, 1, 2 or 5}. The filesystem stays mounted. It
 // answers 400 for another percentage or a UUID no mounted filesystem has, and 409 with the reason as data (service.Ext4*) for a filesystem the box leaves alone.
 func PutExt4Reserved(ctx echo.Context) error {
@@ -46,23 +71,27 @@ func PutExt4Reserved(ctx echo.Context) error {
 		UUID    string `json:"uuid"`
 		Percent *int   `json:"percent"` // a pointer: 0 is a value, a missing one is refused
 	}
-	if err := ctx.Bind(&request); err != nil || request.Percent == nil {
+	if err := ctx.Bind(&request); err != nil || request.Percent == nil || !slices.Contains(service.Ext4ReservedPercents, *request.Percent) {
 		return ctx.JSON(http.StatusBadRequest, model.Result{Success: common_err.INVALID_PARAMS, Message: common_err.GetMsg(common_err.INVALID_PARAMS)})
 	}
 
 	path, disk, err := service.Ext4ReservedVolume(request.UUID, ext4Storages())
 	if err == nil {
-		// the same mark as formatting, removing and the RAID changes, which name the disk or its partition
-		for _, held := range []string{path, disk} {
-			if _, ok := diskMap[held]; ok {
-				return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING), Data: service.Ext4Busy})
-			}
+		release, ok := holdDisks(path, disk)
+		if !ok {
+			return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING), Data: service.Ext4Busy})
 		}
-		for _, held := range []string{path, disk} {
-			diskMap[held] = "busying"
-			defer delete(diskMap, held)
-		}
+		defer release()
 		defer lvmForgetLSBLK()
+
+		// read again now that nothing else works on the disk: it may have been formatted since the first look
+		lvmForgetLSBLK()
+		var now string
+		if now, _, err = service.Ext4ReservedVolume(request.UUID, ext4Storages()); err == nil && now != path {
+			err = service.Ext4Refusal(service.Ext4Busy)
+		}
+	}
+	if err == nil {
 		err = service.SetExt4Reserved(path, *request.Percent)
 	}
 

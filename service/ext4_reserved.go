@@ -146,8 +146,8 @@ func snapraidWorksOn(path string) bool {
 	if !snapraidRunning() {
 		return false
 	}
-	mounts, _ := Ext4Mounts(path)
-	return slices.ContainsFunc(mounts, func(m DeviceMount) bool { return SnapRAIDUses(m.Point) })
+	mounts, err := Ext4Mounts(path)
+	return err != nil || slices.ContainsFunc(mounts, func(m DeviceMount) bool { return SnapRAIDUses(m.Point) })
 }
 
 // Ext4ReservedVolume finds the mounted filesystem with this UUID among the storages and says whether its reserve can be changed. It answers the device the

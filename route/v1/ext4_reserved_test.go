@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -89,7 +90,7 @@ func TestPutExt4ReservedChangesADataDisk(t *testing.T) {
 	if code, answer := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 0}`); code != http.StatusOK {
 		t.Fatalf("%d %v", code, answer)
 	}
-	if len(*ran) != 1 || (*ran)[0] != "tune2fs -m 0 /dev/sdb1" || *marked != 2 || *forgotten != 1 || len(diskMap) != 0 {
+	if len(*ran) != 1 || (*ran)[0] != "tune2fs -m 0 /dev/sdb1" || *marked != 2 || *forgotten != 2 || len(diskMap) != 0 {
 		t.Errorf("ran %q, %d disks marked meanwhile, %d after", *ran, *marked, len(diskMap))
 	}
 	if code, _ := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 3}`); code != http.StatusBadRequest || len(*ran) != 1 {
@@ -106,6 +107,22 @@ func TestPutExt4ReservedChangesADataDisk(t *testing.T) {
 			t.Errorf("%s held: %d %v, mark kept %v", held, code, answer, kept)
 		}
 	}
+
+	// formatted between the first look and the mark: the new filesystem is not the one asked for
+	first := ext4Storages
+	looks := 0
+	ext4Storages = func() []service.StorageDevice {
+		looks++
+		devices := slices.Clone(first())
+		if looks > 1 {
+			devices[0].Volumes = []model1.LSBLKModel{{Path: "/dev/sdb1", MountPoint: "/media/data", FsType: "ext4", UUID: "11111111-2222-3333-4444-555555555555"}}
+		}
+		return devices
+	}
+	if code, answer := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`); code != http.StatusBadRequest || len(*ran) != 1 || len(diskMap) != 0 {
+		t.Errorf("replaced meanwhile: %d %v, ran %q", code, answer, *ran)
+	}
+	ext4Storages = first
 
 	fakeExt4(t, "/media/data", errors.New("tune2fs: no"))
 	if code, _ := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`); code != http.StatusInternalServerError || len(diskMap) != 0 {
