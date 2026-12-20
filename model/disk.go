@@ -121,6 +121,8 @@ type Storage struct {
 	DriveName   string `json:"drive_name"`
 	Label       string `json:"label"`
 	PersistedIn string `json:"persisted_in"` // none, fstab, casaos
+	// ReservedSettable says the share kept for root can be changed (PUT /v1/storage/reserved); a dashboard shows no control without it
+	ReservedSettable bool `json:"reserved_settable,omitempty"`
 }
 type Storages struct {
 	DiskName  string    `json:"disk_name"`

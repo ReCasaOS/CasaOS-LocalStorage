@@ -385,6 +385,13 @@ func SnapRAIDUses(mountPoint string) bool {
 	return false
 }
 
+// snapraidRunning says whether an action of SnapRAID is at work.
+func snapraidRunning() bool {
+	snapraidMu.Lock()
+	defer snapraidMu.Unlock()
+	return snapraidJob != nil
+}
+
 // ClearSnapRAID forgets the setup. The parity files stay where they are, on the parity disks: they cost room, and they are what a later setup of the same
 // disks would take up again.
 func ClearSnapRAID() error {

@@ -49,7 +49,9 @@ func GetStorageList(ctx echo.Context) error {
 
 	storages := []model1.Storages{}
 	systemFound := false
-	for _, device := range service.StorageDevices(blkList, systemPath) {
+	devices := service.StorageDevices(blkList, systemPath)
+	isSystem := systemDrive(devices, blkList)
+	for _, device := range devices {
 		systemFound = systemFound || device.System
 		if device.System && !showSystem {
 			continue
@@ -81,16 +83,17 @@ func GetStorageList(ctx echo.Context) error {
 			}
 
 			storage.Children = append(storage.Children, model1.Storage{
-				UUID:        volume.UUID,
-				MountPoint:  volume.MountPoint,
-				Size:        volume.FSSize.String(),
-				Avail:       volume.FSAvail.String(),
-				Used:        volume.FSUsed.String(),
-				Path:        volume.Path,
-				Type:        volume.FsType,
-				DriveName:   volume.Name,
-				Label:       label,
-				PersistedIn: service.MyService.Disk().GetPersistentTypeByUUID(volume.UUID),
+				UUID:             volume.UUID,
+				MountPoint:       volume.MountPoint,
+				Size:             volume.FSSize.String(),
+				Avail:            volume.FSAvail.String(),
+				Used:             volume.FSUsed.String(),
+				Path:             volume.Path,
+				Type:             volume.FsType,
+				DriveName:        volume.Name,
+				Label:            label,
+				PersistedIn:      service.MyService.Disk().GetPersistentTypeByUUID(volume.UUID),
+				ReservedSettable: !isSystem(device) && service.Ext4ReservedRefusal(device, volume) == "",
 			})
 		}
 
