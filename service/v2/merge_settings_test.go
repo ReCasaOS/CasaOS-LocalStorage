@@ -277,6 +277,56 @@ func TestMinFreeSpaceDataBootstrap(t *testing.T) {
 	}
 }
 
+func TestMinFreeSpaceConcurrentTopologyChange(t *testing.T) {
+	if os.Getenv("RECASAOS_MERGERFS_TEST") != "1" {
+		t.Skip("requires isolated mergerfs test environment")
+	}
+	root := t.TempDir()
+	svc := NewLocalStorageService(sqlite.GetDBByFile(filepath.Join(root, "storage.db")), wrapper.NewMountInfo())
+	first, second := filepath.Join(root, "first"), filepath.Join(root, "second")
+	merge := &model.Merge{FSType: "fuse.mergerfs", MountPoint: filepath.Join(root, "pool"), SourceBasePath: &first}
+	if err := svc.SaveMergeSources(merge); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = svc.Umount(merge.MountPoint) })
+	for i := 1; i <= 6; i++ {
+		current, err := svc.GetFirstMergeFromDB(merge.MountPoint)
+		if err != nil {
+			t.Fatal(err)
+		}
+		current.SourceBasePath = &second
+		if i%2 == 0 {
+			current.SourceBasePath = &first
+		}
+		value := int64(i) << 30
+		start := make(chan struct{})
+		results := make(chan error, 2)
+		go func() {
+			<-start
+			_, err := svc.SetMergeSettings(int(merge.ID), value)
+			results <- err
+		}()
+		go func() {
+			<-start
+			results <- svc.SaveMergeSources(current)
+		}()
+		close(start)
+		for range 2 {
+			if err := <-results; err != nil {
+				t.Fatal(err)
+			}
+		}
+		actual, err := svc.GetMergeSettings(int(merge.ID))
+		if err != nil || actual.EffectiveBytes == nil || *actual.EffectiveBytes != value || actual.PersistedBytes != value {
+			t.Fatalf("concurrent branch update lost settings: %+v %v", actual, err)
+		}
+		sources, err := mergerfs.GetSource(merge.MountPoint)
+		if err != nil || len(sources) != 1 || sources[0] != *current.SourceBasePath {
+			t.Fatalf("concurrent settings update lost branch selection: %v %v", sources, err)
+		}
+	}
+}
+
 // Two-stage test for the disposable VM fixture. Its two ext4 test volumes are
 // mounted from fstab, and the SQLite file survives an actual system reboot.
 func TestMinFreeSpaceVMReboot(t *testing.T) {
