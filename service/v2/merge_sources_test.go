@@ -37,6 +37,7 @@ func TestSourcesAreNotDroppedWhenTheDevicesCannotBeRead(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin)
+	t.Setenv("CASAOS_LSBLK_FILE", "") // a fixture would answer in place of lsblk
 	if _, err := excludeVolumesWithWrongMountPointAndUUID([]*model.Volume{{UUID: "a", MountPoint: "/media/A"}}); !errors.Is(err, ErrDevicesNotRead) {
 		t.Errorf("got %v, want ErrDevicesNotRead", err)
 	}

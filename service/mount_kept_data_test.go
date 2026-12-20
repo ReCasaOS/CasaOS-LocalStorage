@@ -254,6 +254,18 @@ func TestKeptDataComesBackAtBoot(t *testing.T) {
 				t.Errorf("after a boot that failed it is recorded on %q, want %q", got, point)
 			}
 
+			if disks == 2 { // its other disk, which lsblk shows unmounted, is removed while the filesystem stays mounted
+				run("mount", loops[0], point)
+				disk.RemoveLSBLKCache()
+				if err := disk.DeleteMountPointFromDB(loops[1], ""); err != nil {
+					t.Fatal(err)
+				}
+				if got := known(); got != point {
+					t.Errorf("a mounted Btrfs forgotten through its other disk: %q", got)
+				}
+				run("umount", point)
+			}
+
 			if err := disk.SaveMountPointToDB(model2.Volume{UUID: "another", MountPoint: "/media/Another"}); err != nil {
 				t.Fatal(err)
 			}

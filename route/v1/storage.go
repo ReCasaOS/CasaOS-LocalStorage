@@ -294,7 +294,7 @@ func mountStorage(blkChild model1.LSBLKModel, name string) bool {
 	}
 
 	if err := service.MyService.Disk().SaveMountPointToDB(m); err != nil {
-		blkChild.MountPoint = mountPoint
+		blkChild.MountPoint = b.MountPoint // where it is: the folder asked for may be another storage's
 		service.MyService.Disk().UmountPointAndRemoveDir(blkChild)
 		return false
 	}
