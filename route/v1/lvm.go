@@ -34,11 +34,11 @@ func PostLVMExtend(ctx echo.Context) error {
 		return ctx.JSON(http.StatusBadRequest, model.Result{Success: common_err.INVALID_PARAMS, Message: common_err.GetMsg(common_err.INVALID_PARAMS)})
 	}
 	// the same mark as formatting, removing and the RAID changes: none of them starts on a device another one works on
-	if _, ok := diskMap[request.Path]; ok {
+	release, ok := holdDisks(request.Path)
+	if !ok {
 		return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING), Data: service.LVMBusy})
 	}
-	diskMap[request.Path] = "busying"
-	defer delete(diskMap, request.Path)
+	defer release()
 	defer lvmForgetLSBLK()
 
 	volume, err := service.ExtendLVMVolume(request.Path, lvmLSBLK)

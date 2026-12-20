@@ -141,14 +141,13 @@ func PostAddStorage(ctx echo.Context) error {
 	if len(path) == 0 {
 		return ctx.JSON(common_err.CLIENT_ERROR, model.Result{Success: common_err.INVALID_PARAMS, Message: common_err.GetMsg(common_err.INVALID_PARAMS)})
 	}
-	if _, ok := diskMap[path]; ok {
+	release, ok := holdDisks(path)
+	if !ok {
 		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
 
-	diskMap[path] = "busying"
-
 	defer service.MyService.Disk().RemoveLSBLKCache()
-	defer delete(diskMap, path)
+	defer release()
 	currentDisk := service.MyService.Disk().GetDiskInfo(path)
 	// before anything is unmounted or erased; a disk that is only mounted must still be one
 	if err := service.EraseRefusal(path, currentDisk, false); err != nil && (format || errors.Is(err, service.ErrNotABlockDevice)) {
@@ -310,14 +309,13 @@ func PutFormatStorage(ctx echo.Context) error {
 		return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.SERVICE_ERROR, Message: service.ErrStorageInSnapRAID.Error()})
 	}
 
-	if _, ok := diskMap[path]; ok {
+	release, ok := holdDisks(path)
+	if !ok {
 		return ctx.JSON(http.StatusInternalServerError, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
 
-	diskMap[path] = "busying"
-
 	defer service.MyService.Disk().RemoveLSBLKCache()
-	defer delete(diskMap, path)
+	defer release()
 	diskInfo := service.MyService.Disk().GetDiskInfo(path)
 	if service.SnapRAIDUses(diskInfo.MountPoint) {
 		return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.SERVICE_ERROR, Message: service.ErrStorageInSnapRAID.Error()})
@@ -342,7 +340,7 @@ func PutFormatStorage(ctx echo.Context) error {
 	}
 
 	if err := service.MyService.Disk().FormatDisk(path); err != nil {
-		delete(diskMap, path)
+		release()
 		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.FORMAT_ERROR, Message: common_err.GetMsg(common_err.FORMAT_ERROR)})
 	}
 	currentDisk := service.MyService.Disk().GetDiskInfo(path)
@@ -431,9 +429,11 @@ func DeleteStorage(ctx echo.Context) error {
 		return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.SERVICE_ERROR, Message: service.ErrStorageInSnapRAID.Error()})
 	}
 
-	if _, ok := diskMap[path]; ok {
+	release, ok := holdDisks(path)
+	if !ok {
 		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
+	defer release()
 	diskInfo := service.MyService.Disk().GetDiskInfo(path)
 	if service.SnapRAIDUses(diskInfo.MountPoint) {
 		return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.SERVICE_ERROR, Message: service.ErrStorageInSnapRAID.Error()})

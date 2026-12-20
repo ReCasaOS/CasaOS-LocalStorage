@@ -24,8 +24,6 @@ import (
 
 const messagePathStorageStatus = common.ServiceName + ":storage_status"
 
-var diskMap = make(map[string]string)
-
 // nvmeTemperature is the kernel's temperature of an NVMe disk, a var for the tests.
 var nvmeTemperature = service.NVMeTemperature
 
@@ -178,9 +176,11 @@ func DeleteDisksUmount(ctx echo.Context) error {
 		return ctx.JSON(common_err.CLIENT_ERROR, model.Result{Success: common_err.INVALID_PARAMS, Message: common_err.GetMsg(common_err.INVALID_PARAMS)})
 	}
 
-	if _, ok := diskMap[path]; ok {
+	release, ok := holdDisks(path)
+	if !ok {
 		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
+	defer release()
 
 	diskInfo := service.MyService.Disk().GetDiskInfo(path)
 	if err := service.UnmountRefusal(path, diskInfo); err != nil { // before anything is unmounted and its folder removed
@@ -269,11 +269,11 @@ func PostRAIDDisk(ctx echo.Context) error {
 	if err := ctx.Bind(&request); err != nil || request.Path == "" || request.Confirm != strings.TrimPrefix(request.Path, "/dev/") {
 		return ctx.JSON(http.StatusBadRequest, model.Result{Success: common_err.INVALID_PARAMS, Message: "the disk's name was not typed again", Data: "the disk's name was not typed again"})
 	}
-	if _, ok := diskMap[request.Path]; ok {
+	release, ok := holdDisks(request.Path)
+	if !ok {
 		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
-	diskMap[request.Path] = "busying"
-	defer delete(diskMap, request.Path)
+	defer release()
 	defer service.MyService.Disk().RemoveLSBLKCache()
 
 	array, err := service.RAIDArrayNamed("/sys", ctx.Param("name"))
@@ -321,11 +321,11 @@ func PostRAIDLevel(ctx echo.Context) error {
 	if request.Level != "raid5" {
 		return raidAnswer(ctx, service.ErrRAIDLevel)
 	}
-	if _, ok := diskMap[request.Path]; ok {
+	release, ok := holdDisks(request.Path)
+	if !ok {
 		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
-	diskMap[request.Path] = "busying"
-	defer delete(diskMap, request.Path)
+	defer release()
 	defer service.MyService.Disk().RemoveLSBLKCache()
 
 	array, err := service.RAIDArrayNamed("/sys", ctx.Param("name"))
@@ -368,11 +368,11 @@ func PostRAIDFilesystem(ctx echo.Context) error {
 	if array.Engine == "btrfs" {
 		return raidAnswer(ctx, service.ErrRAIDFilesystem)
 	}
-	if _, ok := diskMap[array.Path]; ok {
+	release, ok := holdDisks(array.Path)
+	if !ok {
 		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
-	diskMap[array.Path] = "busying"
-	defer delete(diskMap, array.Path)
+	defer release()
 	defer service.MyService.Disk().RemoveLSBLKCache()
 
 	if err := service.GrowRAIDFilesystem(array, service.MyService.Disk().GetDiskInfo(array.Path).FsType, raidBackupFile(array.Name)); err != nil {
@@ -414,19 +414,11 @@ func PostRAIDArray(ctx echo.Context) error {
 	default:
 		return raidAnswer(ctx, service.ErrRAIDEngine)
 	}
-	for _, path := range request.Disks {
-		if _, ok := diskMap[path]; ok {
-			return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
-		}
+	release, ok := holdDisks(request.Disks...)
+	if !ok {
+		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
-	for _, path := range request.Disks {
-		diskMap[path] = "busying"
-	}
-	defer func() {
-		for _, path := range request.Disks {
-			delete(diskMap, path)
-		}
-	}()
+	defer release()
 	defer service.MyService.Disk().RemoveLSBLKCache()
 
 	blk := service.MyService.Disk().LSBLK(false)
@@ -538,11 +530,11 @@ func DeleteRAIDArray(ctx echo.Context) error {
 	if err != nil {
 		return raidAnswer(ctx, err)
 	}
-	if _, ok := diskMap[array.Path]; ok {
+	release, ok := holdDisks(array.Path)
+	if !ok {
 		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
-	diskMap[array.Path] = "busying"
-	defer delete(diskMap, array.Path)
+	defer release()
 	defer service.MyService.Disk().RemoveLSBLKCache()
 
 	if array.Engine == "btrfs" {

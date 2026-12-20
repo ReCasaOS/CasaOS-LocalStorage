@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -86,8 +87,8 @@ func TestAnArrayThatCannotBeMadeLeavesTheDisksAlone(t *testing.T) {
 		if code, _ := postRAIDArray(t, body); code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", name, code)
 		}
-		if len(diskMap) != 0 {
-			t.Errorf("%s: disks still guarded: %v", name, diskMap)
+		if len(marks()) != 0 {
+			t.Errorf("%s: disks still guarded: %v", name, marks())
 		}
 	}
 }
@@ -99,25 +100,25 @@ func TestARaid0ThatIsAgreedToStillNeedsItsDisks(t *testing.T) {
 	if code, _ := postRAIDArray(t, body); code != http.StatusBadRequest {
 		t.Errorf("status %d, want 400", code)
 	}
-	if len(diskMap) != 0 {
-		t.Errorf("disks still guarded: %v", diskMap)
+	if len(marks()) != 0 {
+		t.Errorf("disks still guarded: %v", marks())
 	}
 }
 
 func TestAnArrayWaitsForADiskAnotherCallIsWorkingOn(t *testing.T) {
 	useStubDisk(t, raidStubDisk{})
-	diskMap["/dev/sdc"] = "busying"
-	t.Cleanup(func() { delete(diskMap, "/dev/sdc") })
+	release, _ := holdDisks("/dev/sdc")
+	t.Cleanup(release)
 
 	_, answer := postRAIDArray(t, `{"name": "pool", "level": "raid1", "disks": ["/dev/sdb", "/dev/sdc"], "confirm": "pool"}`)
 	if answer["success"] != float64(common_err.DISK_BUSYING) {
 		t.Errorf("answer %v, want DISK_BUSYING", answer)
 	}
-	if _, ok := diskMap["/dev/sdb"]; ok {
-		t.Errorf("the free disk was guarded for a call that did not go on: %v", diskMap)
+	if ok := slices.Contains(marks(), "/dev/sdb"); ok {
+		t.Errorf("the free disk was guarded for a call that did not go on: %v", marks())
 	}
-	if _, ok := diskMap["/dev/sdc"]; !ok {
-		t.Errorf("the other call's guard was let go: %v", diskMap)
+	if ok := slices.Contains(marks(), "/dev/sdc"); !ok {
+		t.Errorf("the other call's guard was let go: %v", marks())
 	}
 }
 
@@ -136,8 +137,8 @@ func TestABtrfsMirrorIsRAID1OnTwoDisksOrMore(t *testing.T) {
 		if code, _ := postRAIDArray(t, body); code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", name, code)
 		}
-		if len(diskMap) != 0 {
-			t.Errorf("%s: disks still guarded: %v", name, diskMap)
+		if len(marks()) != 0 {
+			t.Errorf("%s: disks still guarded: %v", name, marks())
 		}
 	}
 }

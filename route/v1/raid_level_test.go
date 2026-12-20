@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -43,21 +44,21 @@ func TestAChangeOfLevelNeedsItsDiskTypedAgainAndRAID5(t *testing.T) {
 		if code, _ := postRAIDLevel(t, "md0", body); code != http.StatusBadRequest {
 			t.Errorf("%s: status %d, want 400", name, code)
 		}
-		if len(diskMap) != 0 {
-			t.Errorf("%s: disks still guarded: %v", name, diskMap)
+		if len(marks()) != 0 {
+			t.Errorf("%s: disks still guarded: %v", name, marks())
 		}
 	}
 }
 
 func TestAChangeOfLevelWaitsForADiskAnotherCallIsWorkingOn(t *testing.T) {
-	diskMap["/dev/sdd"] = "busying"
-	t.Cleanup(func() { delete(diskMap, "/dev/sdd") })
+	release, _ := holdDisks("/dev/sdd")
+	t.Cleanup(release)
 
 	_, answer := postRAIDLevel(t, "md0", `{"level": "raid5", "path": "/dev/sdd", "confirm": "sdd"}`)
 	if answer["success"] == nil || answer["message"] == "" {
 		t.Errorf("answer %v", answer)
 	}
-	if _, ok := diskMap["/dev/sdd"]; !ok {
-		t.Errorf("the other call's guard was let go: %v", diskMap)
+	if ok := slices.Contains(marks(), "/dev/sdd"); !ok {
+		t.Errorf("the other call's guard was let go: %v", marks())
 	}
 }

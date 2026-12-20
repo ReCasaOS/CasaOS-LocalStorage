@@ -4,7 +4,6 @@ import (
 	"errors"
 	"net/http"
 	"slices"
-	"sync"
 
 	"github.com/ReCasaOS/CasaOS-Common/model"
 	"github.com/ReCasaOS/CasaOS-Common/utils/common_err"
@@ -38,30 +37,6 @@ func systemDrive(devices []service.StorageDevice, disks []model1.LSBLKModel) fun
 	}
 	hidden, ok := service.HiddenSystemDisk(disks)
 	return func(d service.StorageDevice) bool { return !ok || d.Disk.Path == hidden.Path }
-}
-
-var holdDisksLock sync.Mutex
-
-// holdDisks puts the mark of formatting, removing and the RAID changes on every path, or on none when one is taken.
-// shortcut: those other handlers read and write diskMap without this lock, move them here to make every mark safe against the others.
-func holdDisks(paths ...string) (release func(), ok bool) {
-	holdDisksLock.Lock()
-	defer holdDisksLock.Unlock()
-	for _, path := range paths {
-		if _, taken := diskMap[path]; taken {
-			return nil, false
-		}
-	}
-	for _, path := range paths {
-		diskMap[path] = "busying"
-	}
-	return func() {
-		holdDisksLock.Lock()
-		defer holdDisksLock.Unlock()
-		for _, path := range paths {
-			delete(diskMap, path)
-		}
-	}, true
 }
 
 // PutExt4Reserved changes the share of an ext2/3/4 data filesystem kept for root: {"uuid": "...", "percent": 0, 1, 2 or 5}. The filesystem stays mounted. It
