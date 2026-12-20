@@ -14,6 +14,7 @@ import (
 	"github.com/ReCasaOS/CasaOS-Common/utils/logger"
 	model1 "github.com/ReCasaOS/CasaOS-LocalStorage/model"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/pkg/config"
+	"github.com/ReCasaOS/CasaOS-LocalStorage/service"
 	"github.com/labstack/echo/v4"
 )
 
@@ -120,5 +121,74 @@ func TestLettingADiskGoTwiceLeavesTheMarkOfTheNextRequest(t *testing.T) {
 	first()
 	if !slices.Contains(marks(), "/dev/sdb") {
 		t.Error("the mark of the second request was taken away")
+	}
+}
+
+// A disk and its partition are one device to whoever erases either; two partitions, or two disks whose names begin alike, are not.
+func TestADiskAndItsPartitionAreHeldTogether(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{"/dev/sdb", "/dev/sdb", true},
+		{"/dev/sdb", "/dev/sdb1", true},
+		{"/dev/sdp", "/dev/sdp12", true},
+		{"/dev/nvme0n1", "/dev/nvme0n1p2", true},
+		{"/dev/mmcblk0", "/dev/mmcblk0p1", true},
+		{"/dev/md0", "/dev/md0p1", true},
+		{"/dev/sdb1", "/dev/sdb2", false},
+		{"/dev/sdb1", "/dev/sdb12", false},
+		{"/dev/sda", "/dev/sdaa1", false},
+		{"/dev/nvme0n1", "/dev/nvme0n12", false},
+		{"/dev/nvme0n1", "/dev/nvme0n12p1", false},
+		{"/dev/md1", "/dev/md12", false},
+		{"/dev/mapper/data", "/dev/mapper/data1", false},
+		{"/media/data", "/media/data1", false},
+	} {
+		for _, pair := range [][2]string{{c.a, c.b}, {c.b, c.a}} {
+			release, _ := holdDisks(pair[0])
+			again, ok := holdDisks(pair[1])
+			if ok {
+				again()
+			}
+			release()
+			if ok == c.same {
+				t.Errorf("%s held: %s is free %v", pair[0], pair[1], ok)
+			}
+		}
+	}
+}
+
+// A disk is not taken out of an array while the array, the member or the member's disk is worked on.
+func TestADiskIsNotTakenOutOfAnArrayMeanwhile(t *testing.T) {
+	logger.LogInitConsoleOnly()
+	useStubDisk(t, raidStubDisk{})
+	named, remove := raidArrayNamed, removeRAIDDisk
+	t.Cleanup(func() { raidArrayNamed, removeRAIDDisk = named, remove })
+	raidArrayNamed = func(name string) (service.RAIDArray, error) {
+		return service.RAIDArray{Engine: "md", Name: name, Path: "/dev/" + name}, nil
+	}
+	var meanwhile []string
+	removeRAIDDisk = func(service.RAIDArray, string) error { meanwhile = marks(); return nil }
+
+	for held, busy := range map[string]bool{"/dev/md0": true, "/dev/sdc1": true, "/dev/sdc": true, "/dev/sdd": false} {
+		meanwhile = nil
+		release, _ := holdDisks(held)
+		rec := httptest.NewRecorder()
+		ctx := echo.New().NewContext(httptest.NewRequest(http.MethodDelete, "/", nil), rec)
+		ctx.SetParamNames("name", "member")
+		ctx.SetParamValues("md0", "sdc1")
+		err := DeleteRAIDDisk(ctx)
+		left := marks()
+		release()
+		if err != nil || strings.Contains(rec.Body.String(), common_err.GetMsg(common_err.DISK_BUSYING)) != busy {
+			t.Errorf("%s held: %v %s", held, err, rec.Body)
+		}
+		if want := []string{"/dev/md0", "/dev/sdc1", held}; busy && meanwhile != nil || !busy && !slices.Equal(meanwhile, want) {
+			t.Errorf("%s held: the marks are %v while the disk is taken out", held, meanwhile)
+		}
+		if !slices.Equal(left, []string{held}) {
+			t.Errorf("%s held: the marks are %v after", held, left)
+		}
 	}
 }
