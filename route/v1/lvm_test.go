@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
@@ -60,14 +61,14 @@ func TestPostLVMExtendOfWhatIsNoDevice(t *testing.T) {
 // A device that is being formatted, removed or changed is not extended meanwhile: 409, with the word the dashboard knows.
 func TestPostLVMExtendOfABusyDevice(t *testing.T) {
 	forgotten := noLSBLK(t)
-	diskMap["/dev/mapper/vg-data"] = "busying"
-	t.Cleanup(func() { delete(diskMap, "/dev/mapper/vg-data") })
+	release, _ := holdDisks("/dev/mapper/vg-data")
+	t.Cleanup(release)
 	code, answer := lvmExtend(t, `{"path": "/dev/mapper/vg-data"}`)
 	if code != http.StatusConflict || answer["data"] != "busy" {
 		t.Errorf("%d %v", code, answer)
 	}
 	// the mark of the other operation stays, and nothing was done that makes the kept lsblk tree old
-	if _, ok := diskMap["/dev/mapper/vg-data"]; !ok || *forgotten != 0 {
+	if ok := slices.Contains(marks(), "/dev/mapper/vg-data"); !ok || *forgotten != 0 {
 		t.Errorf("mark gone or tree dropped (%d)", *forgotten)
 	}
 }
@@ -76,7 +77,7 @@ func TestPostLVMExtendOfABusyDevice(t *testing.T) {
 func TestPostLVMExtendCleansUp(t *testing.T) {
 	forgotten := noLSBLK(t)
 	lvmExtend(t, `{"path": "/mnt/x"}`) // refused before the box reads anything, so the test does not depend on the LVM of where it runs
-	if _, ok := diskMap["/mnt/x"]; ok || *forgotten != 1 {
+	if ok := slices.Contains(marks(), "/mnt/x"); ok || *forgotten != 1 {
 		t.Errorf("mark left or tree kept (%d)", *forgotten)
 	}
 }

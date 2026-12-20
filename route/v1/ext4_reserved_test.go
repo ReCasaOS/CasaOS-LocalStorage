@@ -59,8 +59,8 @@ func TestPutExt4ReservedSaysWhyAFilesystemIsLeftAlone(t *testing.T) {
 	if code, answer := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`); code != http.StatusConflict || answer["data"] != service.Ext4System {
 		t.Fatalf("%d %v", code, answer)
 	}
-	if len(diskMap) != 0 {
-		t.Fatalf("a disk is still marked: %v", diskMap)
+	if len(marks()) != 0 {
+		t.Fatalf("a disk is still marked: %v", marks())
 	}
 }
 
@@ -71,7 +71,7 @@ func fakeExt4(t *testing.T, point string, fail error) (ran *[]string, marked *in
 	ran, marked = new([]string), new(int)
 	run, mounts := service.Ext4Run, service.Ext4Mounts
 	service.Ext4Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
-		*ran, *marked = append(*ran, strings.Join(append([]string{name}, args...), " ")), len(diskMap)
+		*ran, *marked = append(*ran, strings.Join(append([]string{name}, args...), " ")), len(marks())
 		return nil, fail
 	}
 	service.Ext4Mounts = func(string) ([]service.DeviceMount, error) { return []service.DeviceMount{{Point: point}}, nil }
@@ -90,8 +90,8 @@ func TestPutExt4ReservedChangesADataDisk(t *testing.T) {
 	if code, answer := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 0}`); code != http.StatusOK {
 		t.Fatalf("%d %v", code, answer)
 	}
-	if len(*ran) != 1 || (*ran)[0] != "tune2fs -m 0 /dev/sdb1" || *marked != 2 || *forgotten != 2 || len(diskMap) != 0 {
-		t.Errorf("ran %q, %d disks marked meanwhile, %d after", *ran, *marked, len(diskMap))
+	if len(*ran) != 1 || (*ran)[0] != "tune2fs -m 0 /dev/sdb1" || *marked != 2 || *forgotten != 2 || len(marks()) != 0 {
+		t.Errorf("ran %q, %d disks marked meanwhile, %d after", *ran, *marked, len(marks()))
 	}
 	if code, _ := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 3}`); code != http.StatusBadRequest || len(*ran) != 1 {
 		t.Errorf("3 %%: %d, ran %q", code, *ran)
@@ -99,10 +99,10 @@ func TestPutExt4ReservedChangesADataDisk(t *testing.T) {
 
 	// formatting names the disk, or its partition
 	for _, held := range []string{"/dev/sdb", "/dev/sdb1"} {
-		diskMap[held] = "busying"
+		release, _ := holdDisks(held)
 		code, answer := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`)
-		_, kept := diskMap[held]
-		delete(diskMap, held)
+		kept := slices.Contains(marks(), held)
+		release()
 		if code != http.StatusConflict || answer["data"] != service.Ext4Busy || !kept || len(*ran) != 1 {
 			t.Errorf("%s held: %d %v, mark kept %v", held, code, answer, kept)
 		}
@@ -119,14 +119,14 @@ func TestPutExt4ReservedChangesADataDisk(t *testing.T) {
 		}
 		return devices
 	}
-	if code, answer := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`); code != http.StatusBadRequest || len(*ran) != 1 || len(diskMap) != 0 {
+	if code, answer := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`); code != http.StatusBadRequest || len(*ran) != 1 || len(marks()) != 0 {
 		t.Errorf("replaced meanwhile: %d %v, ran %q", code, answer, *ran)
 	}
 	ext4Storages = first
 
 	fakeExt4(t, "/media/data", errors.New("tune2fs: no"))
-	if code, _ := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`); code != http.StatusInternalServerError || len(diskMap) != 0 {
-		t.Errorf("a failure: %d, marks %v", code, diskMap)
+	if code, _ := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`); code != http.StatusInternalServerError || len(marks()) != 0 {
+		t.Errorf("a failure: %d, marks %v", code, marks())
 	}
 }
 
