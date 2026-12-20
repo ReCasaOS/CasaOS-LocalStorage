@@ -20,6 +20,7 @@ require (
 	github.com/shirou/gopsutil/v3 v3.23.2
 	github.com/tidwall/gjson v1.17.0
 	go.uber.org/zap v1.27.0
+	golang.org/x/sys v0.50.0
 	gopkg.in/ini.v1 v1.67.3
 	gorm.io/gorm v1.25.0
 	gotest.tools/v3 v3.5.0
@@ -88,7 +89,6 @@ require (
 	go4.org v0.0.0-20260112195520-a5071408f32f // indirect
 	golang.org/x/crypto v0.60.0 // indirect
 	golang.org/x/net v0.64.0 // indirect
-	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/time v0.15.0 // indirect
 	gopkg.in/natefinch/lumberjack.v2 v2.2.1 // indirect

@@ -74,15 +74,7 @@ func (s *LocalStorage) UpdateMount(ctx echo.Context, params codegen.UpdateMountP
 		return ctx.JSON(http.StatusBadRequest, codegen.ResponseBadRequest{Message: &message})
 	}
 
-	if err := service.MyService.LocalStorage().Umount(params.MountPoint); err != nil {
-		message := err.Error()
-
-		if !errors.Is(err, v2.ErrNotMounted) {
-			return ctx.JSON(http.StatusInternalServerError, codegen.BaseResponse{Message: &message})
-		}
-	}
-
-	mount, err := service.MyService.LocalStorage().Mount(request)
+	mount, err := service.MyService.LocalStorage().ReplaceMount(params.MountPoint, request)
 	if err != nil {
 		message := err.Error()
 

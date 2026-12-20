@@ -348,6 +348,8 @@ func restoreSystemDataRoot() error {
 // restores the original system-data directory, and only then removes the
 // merge record from the database.
 func (s *LocalStorageService) RemoveMerge(mountPoint string) error {
+	s._mergeMu.Lock()
+	defer s._mergeMu.Unlock()
 	merge, err := s.GetFirstMergeFromDB(mountPoint)
 	if err != nil {
 		return err

@@ -99,6 +99,9 @@ func init() {
 			logger.Error("the storage is not all back: Docker is not started", zap.Strings("not restored", notRestored))
 			os.Exit(1)
 		}
+		if strings.EqualFold(config.ServerInfo.EnableMergerFS, "true") {
+			service.MyService.LocalStorage().RestoreMergeSettings()
+		}
 		os.Exit(0)
 		return
 	}
@@ -121,6 +124,9 @@ func init() {
 		service.MyService.LocalStorage().CheckMergeMount,
 		ensureDefaultDirectories,
 	)
+	if strings.EqualFold(config.ServerInfo.EnableMergerFS, "true") {
+		service.MyService.LocalStorage().RestoreMergeSettings()
+	}
 
 	checkToken2_11()
 	//service.MyService.Disk().EnsureDefaultMergePoint()
