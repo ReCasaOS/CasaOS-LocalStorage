@@ -100,6 +100,7 @@ func InitV1Router() http.Handler {
 
 			v1StorageGroup.PUT("", v1.PutFormatStorage)
 			v1StorageGroup.PUT("/rename", v1.PutRenameStorage)
+			v1StorageGroup.PUT("/reserved", v1.PutExt4Reserved)
 
 			v1StorageGroup.DELETE("", v1.DeleteStorage)
 			v1StorageGroup.GET("", v1.GetStorageList)
