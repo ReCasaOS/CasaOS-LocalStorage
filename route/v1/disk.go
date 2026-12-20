@@ -474,17 +474,34 @@ func postBtrfsMirror(ctx echo.Context, name string, disks []model1.LSBLKModel) e
 	return ctx.JSON(common_err.SUCCESS, model.Result{Success: common_err.SUCCESS, Message: common_err.GetMsg(common_err.SUCCESS), Data: member})
 }
 
-// DeleteRAIDDisk takes a failed disk (its member name, sdc1) out of an array.
+// raidArrayNamed is the array called name, read now; a var for the tests.
+var raidArrayNamed = func(name string) (service.RAIDArray, error) { return service.RAIDArrayNamed("/sys", name) }
+
+// removeRAIDDisk takes a member out of an array; a var for the tests.
+var removeRAIDDisk = func(array service.RAIDArray, member string) error {
+	if array.Engine == "btrfs" {
+		return service.RemoveBtrfsDisk(array, member)
+	}
+	return service.RemoveRAIDDisk(array, member)
+}
+
+// DeleteRAIDDisk takes a failed disk (its member name, sdc1) out of an array. A Btrfs mirror moves its data off the disk after the answer, when the mark is gone:
+// its disk is in use until then, which the other requests refuse by themselves.
 func DeleteRAIDDisk(ctx echo.Context) error {
-	array, err := service.RAIDArrayNamed("/sys", ctx.Param("name"))
+	array, err := raidArrayNamed(ctx.Param("name"))
 	if err != nil {
 		return raidAnswer(ctx, err)
 	}
-	remove := service.RemoveRAIDDisk
-	if array.Engine == "btrfs" {
-		remove = service.RemoveBtrfsDisk
+	release, ok := holdDisks(array.Path, "/dev/"+ctx.Param("member"))
+	if !ok {
+		return ctx.JSON(common_err.SERVICE_ERROR, model.Result{Success: common_err.DISK_BUSYING, Message: common_err.GetMsg(common_err.DISK_BUSYING)})
 	}
-	if err := remove(array, ctx.Param("member")); err != nil {
+	defer release()
+	// read again now that nothing else works on it: the disk may be out already
+	if array, err = raidArrayNamed(array.Name); err != nil {
+		return raidAnswer(ctx, err)
+	}
+	if err := removeRAIDDisk(array, ctx.Param("member")); err != nil {
 		logger.Error("error when taking a disk out of a RAID array", zap.Error(err), zap.String("array", array.Path), zap.String("member", ctx.Param("member")))
 		return raidAnswer(ctx, err)
 	}
