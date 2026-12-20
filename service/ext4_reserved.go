@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 
 	"github.com/ReCasaOS/CasaOS-LocalStorage/model"
@@ -53,28 +52,26 @@ var Ext4ReservedPercents = []int{0, 1, 2, 5}
 
 var ext4UUID = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
-// ext4SystemDirs is where the system lives: a filesystem mounted on one of them, or below, keeps its reserve.
-var ext4SystemDirs = []string{"/boot", "/efi", "/etc", "/home", "/opt", "/root", "/tmp", "/usr", "/var"}
+// ext4SystemDirs is where the system lives: a filesystem mounted on one of them, or below, keeps its reserve. The two of /media are the halves of an overlay
+// root (overlayroot).
+var ext4SystemDirs = []string{"/media/root-ro", "/media/root-rw", "/boot", "/efi", "/etc", "/home", "/opt", "/root", "/tmp", "/usr", "/var"}
 
 var ext4DataDirs = []string{"/media", "/mnt"}
 
-// ext4Run runs tune2fs, ext4Mounts reads the mounts of a device: vars for the tests.
+// Ext4Run runs tune2fs, Ext4Mounts reads the mounts of a device: vars for the tests.
 var (
-	ext4Run    = zfsExec
-	ext4Mounts = readDeviceMounts
+	Ext4Run    = zfsExec
+	Ext4Mounts = readDeviceMounts
 )
 
-// ext4Changing lets one change run at a time on the box.
-var ext4Changing sync.Mutex
-
-// deviceMount is one place a device is mounted.
-type deviceMount struct {
+// DeviceMount is one place a device is mounted.
+type DeviceMount struct {
 	Point    string
 	ReadOnly bool
 }
 
 // readDeviceMounts is every place the block device at path is mounted: lsblk names only one of them.
-func readDeviceMounts(path string) ([]deviceMount, error) {
+func readDeviceMounts(path string) ([]DeviceMount, error) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, err
@@ -93,16 +90,16 @@ func readDeviceMounts(path string) ([]deviceMount, error) {
 
 // parseDeviceMounts: "36 35 98:0 /root /mnt/point opts ... - fstype source superopts". The filesystem is read-only when its superopts say so, whatever
 // the options of one mount.
-func parseDeviceMounts(text, device string) []deviceMount {
+func parseDeviceMounts(text, device string) []DeviceMount {
 	unescape := strings.NewReplacer(`\040`, " ", `\011`, "\t", `\012`, "\n", `\134`, `\`)
-	var mounts []deviceMount
+	var mounts []DeviceMount
 	for _, line := range strings.Split(text, "\n") {
 		fields := strings.Fields(line)
 		if len(fields) < 6 || fields[2] != device {
 			continue
 		}
 		readOnly := slices.Contains(strings.Split(fields[len(fields)-1], ","), "ro")
-		mounts = append(mounts, deviceMount{Point: unescape.Replace(fields[4]), ReadOnly: readOnly})
+		mounts = append(mounts, DeviceMount{Point: unescape.Replace(fields[4]), ReadOnly: readOnly})
 	}
 	return mounts
 }
@@ -124,7 +121,7 @@ func Ext4ReservedRefusal(device StorageDevice, volume model.LSBLKModel) string {
 	if !ext4UUID.MatchString(volume.UUID) {
 		return Ext4Unreadable
 	}
-	mounts, err := ext4Mounts(volume.Path)
+	mounts, err := Ext4Mounts(volume.Path)
 	if err != nil || len(mounts) == 0 {
 		return Ext4Unreadable
 	}
@@ -138,10 +135,19 @@ func Ext4ReservedRefusal(device StorageDevice, volume model.LSBLKModel) string {
 	if !data {
 		return Ext4NotData
 	}
-	if slices.ContainsFunc(mounts, func(m deviceMount) bool { return m.ReadOnly }) {
+	if slices.ContainsFunc(mounts, func(m DeviceMount) bool { return m.ReadOnly }) {
 		return Ext4ReadOnly
 	}
 	return ""
+}
+
+// snapraidWorksOn says whether an action of SnapRAID is at work and the device is one of its disks, wherever else it is mounted.
+func snapraidWorksOn(path string) bool {
+	if !snapraidRunning() {
+		return false
+	}
+	mounts, _ := Ext4Mounts(path)
+	return slices.ContainsFunc(mounts, func(m DeviceMount) bool { return SnapRAIDUses(m.Point) })
 }
 
 // Ext4ReservedVolume finds the mounted filesystem with this UUID among the storages and says whether its reserve can be changed. It answers the device the
@@ -162,7 +168,7 @@ func Ext4ReservedVolume(uuid string, devices []StorageDevice) (volume, disk stri
 			volume, disk = v.Path, device.Disk.Path
 			if r := Ext4ReservedRefusal(device, v); r != "" {
 				refusal = r
-			} else if refusal == "" && snapraidRunning() && SnapRAIDUses(v.MountPoint) {
+			} else if refusal == "" && snapraidWorksOn(v.Path) {
 				refusal = Ext4SnapRAIDJob
 			}
 		}
@@ -176,18 +182,14 @@ func Ext4ReservedVolume(uuid string, devices []StorageDevice) (volume, disk stri
 	return volume, disk, nil
 }
 
-// SetExt4Reserved makes the filesystem on the device at path, as Ext4ReservedVolume answered it, keep percent of its blocks for root. It stays mounted.
+// SetExt4Reserved makes the filesystem on the device at path, as Ext4ReservedVolume answered it, keep percent of its blocks for root. It stays mounted. The caller keeps
+// other operations off the disk meanwhile.
 func SetExt4Reserved(path string, percent int) error {
 	if !slices.Contains(Ext4ReservedPercents, percent) {
 		return ErrExt4Percent
 	}
-	if !ext4Changing.TryLock() {
-		return Ext4Refusal(Ext4Busy)
-	}
-	defer ext4Changing.Unlock()
-
 	// no time-out, as for the RAID commands: a disk that slept takes seconds to answer, and a write is not cut
-	if _, err := ext4Run(context.Background(), "tune2fs", "-m", strconv.Itoa(percent), path); err != nil {
+	if _, err := Ext4Run(context.Background(), "tune2fs", "-m", strconv.Itoa(percent), path); err != nil {
 		return fmt.Errorf("changing the reserved space of %s: %w", path, err)
 	}
 	return nil

@@ -1,12 +1,15 @@
 package v1
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/ReCasaOS/CasaOS-Common/utils/logger"
 	model1 "github.com/ReCasaOS/CasaOS-LocalStorage/model"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/service"
 	"github.com/labstack/echo/v4"
@@ -40,7 +43,7 @@ func TestPutExt4ReservedRefusesWhatItDoesNotKnow(t *testing.T) {
 	useStorages(t)
 	for _, body := range []string{
 		`{}`, `{"uuid": "` + reservedUUID + `"}`, `{"uuid": "` + reservedUUID + `", "percent": "1"}`,
-		`{"uuid": "` + reservedUUID + `", "percent": 1.5}`, `{"uuid": "/dev/sda1", "percent": 1}`, `{"uuid": "` + reservedUUID + `", "percent": 0}`,
+		`{"uuid": "` + reservedUUID + `", "percent": 1.5}`, `{"uuid": "/dev/sda1", "percent": 1}`,
 	} {
 		if code, answer := putReserved(t, body); code != http.StatusBadRequest {
 			t.Errorf("%s: %d %v", body, code, answer)
@@ -57,6 +60,85 @@ func TestPutExt4ReservedSaysWhyAFilesystemIsLeftAlone(t *testing.T) {
 	}
 	if len(diskMap) != 0 {
 		t.Fatalf("a disk is still marked: %v", diskMap)
+	}
+}
+
+// fakeExt4 mounts every device at point and records what is run, with the disks marked busy meanwhile.
+func fakeExt4(t *testing.T, point string, fail error) (ran *[]string, marked *int) {
+	t.Helper()
+	logger.LogInitConsoleOnly()
+	ran, marked = new([]string), new(int)
+	run, mounts := service.Ext4Run, service.Ext4Mounts
+	service.Ext4Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+		*ran, *marked = append(*ran, strings.Join(append([]string{name}, args...), " ")), len(diskMap)
+		return nil, fail
+	}
+	service.Ext4Mounts = func(string) ([]service.DeviceMount, error) { return []service.DeviceMount{{Point: point}}, nil }
+	t.Cleanup(func() { service.Ext4Run, service.Ext4Mounts = run, mounts })
+	return ran, marked
+}
+
+func TestPutExt4ReservedChangesADataDisk(t *testing.T) {
+	forgotten := noLSBLK(t)
+	useStorages(t, service.StorageDevice{Disk: model1.LSBLKModel{Path: "/dev/sdb"}, Volumes: []model1.LSBLKModel{
+		{Path: "/dev/sdb1", MountPoint: "/media/data", FsType: "ext4", UUID: reservedUUID},
+	}})
+	ran, marked := fakeExt4(t, "/media/data", nil)
+
+	// 0 is a value, not a missing one
+	if code, answer := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 0}`); code != http.StatusOK {
+		t.Fatalf("%d %v", code, answer)
+	}
+	if len(*ran) != 1 || (*ran)[0] != "tune2fs -m 0 /dev/sdb1" || *marked != 2 || *forgotten != 1 || len(diskMap) != 0 {
+		t.Errorf("ran %q, %d disks marked meanwhile, %d after", *ran, *marked, len(diskMap))
+	}
+	if code, _ := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 3}`); code != http.StatusBadRequest || len(*ran) != 1 {
+		t.Errorf("3 %%: %d, ran %q", code, *ran)
+	}
+
+	// formatting names the disk, or its partition
+	for _, held := range []string{"/dev/sdb", "/dev/sdb1"} {
+		diskMap[held] = "busying"
+		code, answer := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`)
+		_, kept := diskMap[held]
+		delete(diskMap, held)
+		if code != http.StatusConflict || answer["data"] != service.Ext4Busy || !kept || len(*ran) != 1 {
+			t.Errorf("%s held: %d %v, mark kept %v", held, code, answer, kept)
+		}
+	}
+
+	fakeExt4(t, "/media/data", errors.New("tune2fs: no"))
+	if code, _ := putReserved(t, `{"uuid": "`+reservedUUID+`", "percent": 1}`); code != http.StatusInternalServerError || len(diskMap) != 0 {
+		t.Errorf("a failure: %d, marks %v", code, diskMap)
+	}
+}
+
+// The list says where the reserve can be changed, with the answer the route would give.
+func TestGetStorageListSaysWhereTheReserveCanBeChanged(t *testing.T) {
+	disk := func(name, mount string) model1.LSBLKModel {
+		return model1.LSBLKModel{Path: "/dev/" + name, Name: name, Type: "disk", Children: []model1.LSBLKModel{
+			{Path: "/dev/" + name + "1", Type: "part", FsType: "ext4", MountPoint: mount, UUID: reservedUUID, Label: name},
+		}}
+	}
+	fakeExt4(t, "/media/data", nil)
+	settable := func(disks ...model1.LSBLKModel) map[string]bool {
+		useStubDisk(t, storageStubDisk{stubDisk: stubDisk{blk: disks}})
+		var body storageList
+		getJSON(t, GetStorageList, "/v1/storage?system=show", &body)
+		answer := map[string]bool{}
+		for _, storage := range body.Data {
+			answer[storage.Path] = storage.Children[0].ReservedSettable
+		}
+		return answer
+	}
+	if got := settable(disk("sda", "/"), disk("sdb", "/media/data")); got["/dev/sda"] || !got["/dev/sdb"] {
+		t.Errorf("the data disk alone: %v", got)
+	}
+	was := service.DeviceBusy
+	service.DeviceBusy = func(string) bool { return false }
+	t.Cleanup(func() { service.DeviceBusy = was })
+	if got := settable(disk("sdb", "/media/data")); len(got) != 1 || got["/dev/sdb"] {
+		t.Errorf("an unknown system drive: %v", got)
 	}
 }
 

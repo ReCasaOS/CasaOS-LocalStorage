@@ -17,21 +17,21 @@ import (
 const ext4TestUUID = "0f3a1c2e-1111-2222-3333-444455556666"
 
 // ext4Fake answers the mounts of each device and records what is run.
-func ext4Fake(t *testing.T, mounts map[string][]deviceMount, fail error) *[]string {
+func ext4Fake(t *testing.T, mounts map[string][]DeviceMount, fail error) *[]string {
 	t.Helper()
 	ran := []string{}
-	run, read := ext4Run, ext4Mounts
-	ext4Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
+	run, read := Ext4Run, Ext4Mounts
+	Ext4Run = func(_ context.Context, name string, args ...string) ([]byte, error) {
 		ran = append(ran, strings.Join(append([]string{name}, args...), " "))
 		return nil, fail
 	}
-	ext4Mounts = func(path string) ([]deviceMount, error) {
+	Ext4Mounts = func(path string) ([]DeviceMount, error) {
 		if m, ok := mounts[path]; ok {
 			return m, nil
 		}
 		return nil, errors.New("no such device")
 	}
-	t.Cleanup(func() { ext4Run, ext4Mounts = run, read })
+	t.Cleanup(func() { Ext4Run, Ext4Mounts = run, read })
 	return &ran
 }
 
@@ -40,27 +40,28 @@ func ext4Device(disk, path, mount string) StorageDevice {
 }
 
 func TestExt4ReservedVolumeLeavesAloneWhatIsNoDataDisk(t *testing.T) {
-	data := []deviceMount{{Point: "/media/Data1"}}
+	data := []DeviceMount{{Point: "/media/Data1"}}
 	cases := map[string]struct {
 		change func(*StorageDevice)
-		mounts []deviceMount
+		mounts []DeviceMount
 		want   string
 	}{
 		"a data disk":                        {mounts: data},
-		"a data disk also seen elsewhere":    {mounts: []deviceMount{{Point: "/media/Data1"}, {Point: "/DATA/films"}}},
+		"a data disk also seen elsewhere":    {mounts: []DeviceMount{{Point: "/media/Data1"}, {Point: "/DATA/films"}}},
 		"another filesystem":                 {mounts: data, change: func(d *StorageDevice) { d.Volumes[0].FsType = "xfs" }, want: Ext4NotExt},
 		"on the system disk":                 {mounts: data, change: func(d *StorageDevice) { d.System = true }, want: Ext4System},
-		"the root filesystem":                {mounts: []deviceMount{{Point: "/"}, {Point: "/media/x"}}, want: Ext4System},
-		"docker lives on it":                 {mounts: []deviceMount{{Point: "/media/x"}, {Point: "/var/lib/docker"}}, want: Ext4System},
-		"/home of another disk":              {mounts: []deviceMount{{Point: "/home"}}, want: Ext4System},
-		"a name that only starts like /mnt":  {mounts: []deviceMount{{Point: "/mnt2/x"}}, want: Ext4NotData},
-		"mounted read-only":                  {mounts: []deviceMount{{Point: "/media/Data1", ReadOnly: true}}, want: Ext4ReadOnly},
-		"not mounted any more":               {mounts: []deviceMount{}, want: Ext4Unreadable},
-		"a name that only starts like /boot": {mounts: []deviceMount{{Point: "/bootleg"}, {Point: "/mnt/a"}}},
+		"the root filesystem":                {mounts: []DeviceMount{{Point: "/"}, {Point: "/media/x"}}, want: Ext4System},
+		"docker lives on it":                 {mounts: []DeviceMount{{Point: "/media/x"}, {Point: "/var/lib/docker"}}, want: Ext4System},
+		"the writable half of an overlay":    {mounts: []DeviceMount{{Point: "/media/root-rw"}}, want: Ext4System},
+		"/home of another disk":              {mounts: []DeviceMount{{Point: "/home"}}, want: Ext4System},
+		"a name that only starts like /mnt":  {mounts: []DeviceMount{{Point: "/mnt2/x"}}, want: Ext4NotData},
+		"mounted read-only":                  {mounts: []DeviceMount{{Point: "/media/Data1", ReadOnly: true}}, want: Ext4ReadOnly},
+		"not mounted any more":               {mounts: []DeviceMount{}, want: Ext4Unreadable},
+		"a name that only starts like /boot": {mounts: []DeviceMount{{Point: "/bootleg"}, {Point: "/mnt/a"}}},
 	}
 	for name, c := range cases {
 		t.Run(name, func(t *testing.T) {
-			ext4Fake(t, map[string][]deviceMount{"/dev/sdb1": c.mounts}, nil)
+			ext4Fake(t, map[string][]DeviceMount{"/dev/sdb1": c.mounts}, nil)
 			device := ext4Device("/dev/sdb", "/dev/sdb1", "/media/Data1")
 			if c.change != nil {
 				c.change(&device)
@@ -82,8 +83,8 @@ func TestExt4ReservedVolumeLeavesAloneWhatIsNoDataDisk(t *testing.T) {
 }
 
 func TestExt4ReservedVolumeNeedsOneFilesystemOfThatName(t *testing.T) {
-	data := []deviceMount{{Point: "/media/Data1"}}
-	ext4Fake(t, map[string][]deviceMount{"/dev/sdb1": data, "/dev/sdc1": data}, nil)
+	data := []DeviceMount{{Point: "/media/Data1"}}
+	ext4Fake(t, map[string][]DeviceMount{"/dev/sdb1": data, "/dev/sdc1": data}, nil)
 	b, c := ext4Device("/dev/sdb", "/dev/sdb1", "/media/Data1"), ext4Device("/dev/sdc", "/dev/sdc1", "/media/clone")
 
 	if _, _, err := Ext4ReservedVolume(ext4TestUUID, []StorageDevice{b, c}); !errors.Is(err, Ext4Refusal(Ext4Ambiguous)) {
@@ -93,6 +94,31 @@ func TestExt4ReservedVolumeNeedsOneFilesystemOfThatName(t *testing.T) {
 		if _, _, err := Ext4ReservedVolume(uuid, []StorageDevice{b}); !errors.Is(err, ErrExt4NoVolume) {
 			t.Errorf("%q: %v", uuid, err)
 		}
+	}
+}
+
+// A disk SnapRAID works on is left alone until it is done, also when lsblk names another of its mounts.
+func TestExt4ReservedVolumeWaitsForSnapRAID(t *testing.T) {
+	dir := snapraidDir
+	tmp := t.TempDir()
+	snapraidDir = func() string { return tmp }
+	t.Cleanup(func() { snapraidDir = dir })
+	if err := saveSnapRAID(snapraidFile{Config: SnapRAIDConfig{Data: []SnapRAIDDisk{{Name: "d1", Path: "/media/Data1"}}, Parity: []string{"/media/Parity1"}}}); err != nil {
+		t.Fatal(err)
+	}
+	ext4Fake(t, map[string][]DeviceMount{"/dev/sdb1": {{Point: "/DATA/films"}, {Point: "/media/Parity1"}}}, nil)
+	devices := []StorageDevice{ext4Device("/dev/sdb", "/dev/sdb1", "/DATA/films")}
+
+	if _, _, err := beginSnapRAIDJob("sync"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, err := Ext4ReservedVolume(ext4TestUUID, devices)
+	endSnapRAIDJob()
+	if !errors.Is(err, Ext4Refusal(Ext4SnapRAIDJob)) {
+		t.Errorf("during a sync: %v", err)
+	}
+	if _, _, err := Ext4ReservedVolume(ext4TestUUID, devices); err != nil {
+		t.Errorf("after it: %v", err)
 	}
 }
 
@@ -125,7 +151,7 @@ func TestParseDeviceMountsFindsEveryMountOfADevice(t *testing.T) {
 38 35 8:33 / /mnt/broken rw,relatime shared:2 master:1 - ext4 /dev/sdc1 ro,errors=remount-ro
 39 35 8:1 / / rw - ext4 /dev/sda1 rw`
 	got := parseDeviceMounts(text, "8:17")
-	if want := []deviceMount{{Point: "/media/My Disk"}, {Point: "/var/lib/docker"}}; !reflect.DeepEqual(got, want) {
+	if want := []DeviceMount{{Point: "/media/My Disk"}, {Point: "/var/lib/docker"}}; !reflect.DeepEqual(got, want) {
 		t.Errorf("%+v", got)
 	}
 	if got := parseDeviceMounts(text, "8:33"); len(got) != 1 || !got[0].ReadOnly {
