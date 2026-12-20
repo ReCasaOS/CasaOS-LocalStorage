@@ -5,8 +5,11 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
+
+	"github.com/ReCasaOS/CasaOS-LocalStorage/model"
 )
 
 // Btrfs mirrors as RAID arrays: what GET /v1/disks/raid lists beside the md arrays. Reading only, and only what the kernel holds: a mounted filesystem is
@@ -91,6 +94,26 @@ func InBtrfsMirror(uuid string) bool {
 	}
 	_, ok := state[uuid]
 	return ok
+}
+
+// FilesystemMounted says whether a disk of list shows the filesystem uuid mounted: the disks of a Btrfs filesystem share it, and one that came back is not held.
+func FilesystemMounted(uuid string, list []model.LSBLKModel) bool {
+	return uuid != "" && slices.ContainsFunc(list, func(d model.LSBLKModel) bool {
+		return WalkDisk(d, 5, func(b model.LSBLKModel) bool { return b.UUID == uuid && b.MountPoint != "" }) != nil
+	})
+}
+
+// InUnmountedBtrfsMirror says whether disk is in a mirror ReCasaOS made whose disks are all in list and which is not mounted: it only has to be mounted. Beside a
+// mounted mirror, a free disk with its UUID is one that left it; one that lacks a disk does not mount from the dashboard. The disks of both may be erased.
+func InUnmountedBtrfsMirror(disk model.LSBLKModel, list []model.LSBLKModel) bool {
+	state, err := loadBtrfsState()
+	if err != nil {
+		return false
+	}
+	return WalkDisk(disk, 5, func(b model.LSBLKModel) bool {
+		mirror, ours := state[b.UUID]
+		return ours && !FilesystemMounted(b.UUID, list) && !btrfsMissingMembers(list, map[string]btrfsMirror{b.UUID: mirror})
+	}) != nil
 }
 
 // AllRAIDArrays is the md arrays then the Btrfs mirrors.

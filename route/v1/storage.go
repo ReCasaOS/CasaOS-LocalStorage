@@ -10,6 +10,7 @@
 package v1
 
 import (
+	"cmp"
 	"errors"
 	"net/http"
 	"path/filepath"
@@ -158,6 +159,10 @@ func PostAddStorage(ctx echo.Context) error {
 		}
 		return ctx.JSON(status, model.Result{Success: common_err.SERVICE_ERROR, Message: err.Error()})
 	}
+	// a disk of a mirror of ours that is not mounted looks free: the mirror is deleted whole, from its RAID
+	if format && service.InUnmountedBtrfsMirror(currentDisk, service.MyService.Disk().LSBLK(false)) {
+		return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.SERVICE_ERROR, Message: service.ErrBtrfsMember.Error()})
+	}
 	if format {
 
 		if err := service.MyService.Disk().UmountPointAndRemoveDir(currentDisk); err != nil {
@@ -224,8 +229,23 @@ func PostAddStorage(ctx echo.Context) error {
 		// 	}
 		// }(currentDisk)
 	}
+	// a disk kept as it is may have partitions that hold no files (the reserved one of Windows, a swap): they are no failure beside one that mounts
+	if !format && service.HoldsMountableFilesystem(currentDisk) {
+		currentDisk.Children = slices.DeleteFunc(slices.Clone(currentDisk.Children), func(c model1.LSBLKModel) bool { return !service.IsFormatSupported(c) })
+		// the biggest first: it takes the name the person gave, not the small partition a computer starts from
+		slices.SortStableFunc(currentDisk.Children, func(a, b model1.LSBLKModel) int { return cmp.Compare(b.Size, a.Size) })
+	}
 	message := ""
+	var mounted []model1.LSBLKModel
+	if !format {
+		mounted = service.MyService.Disk().LSBLK(false)
+	}
 	for _, blkChild := range currentDisk.Children {
+		// another disk of a Btrfs filesystem that is already a storage: mounted twice, it would be one storage recorded over the other
+		if !format && blkChild.FsType == "btrfs" && (service.DeviceBusy(blkChild.Path) || service.FilesystemMounted(blkChild.UUID, mounted)) {
+			message += blkChild.Path + "\n"
+			continue
+		}
 		if !mountStorage(blkChild, name) {
 			message += blkChild.Path + "\n"
 		}
@@ -253,6 +273,10 @@ func mountStorage(blkChild model1.LSBLKModel, name string) bool {
 		retry--
 	}
 
+	// lsblk shows a Btrfs filesystem of several disks on one of them only, which may be another one
+	if b.MountPoint == "" {
+		b.MountPoint = mountPoint
+	}
 	m := model2.Volume{
 		MountPoint: b.MountPoint,
 		UUID:       b.UUID,

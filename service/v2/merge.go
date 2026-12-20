@@ -13,7 +13,6 @@ import (
 	"github.com/ReCasaOS/CasaOS-LocalStorage/codegen"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/common"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/pkg/mergerfs"
-	"github.com/ReCasaOS/CasaOS-LocalStorage/pkg/partition"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/pkg/utils/command"
 	model2 "github.com/ReCasaOS/CasaOS-LocalStorage/service/model"
 	"github.com/tidwall/gjson"
@@ -497,43 +496,24 @@ func mountPointContents(mountPoint string) string {
 
 // filter out any volume that are not mounted based on its UUID and mount point (in reality, could have a different disk mounted on the same path)
 func excludeVolumesWithWrongMountPointAndUUID(volumes []*model2.Volume) []*model2.Volume {
+	devices := gjson.GetBytes(command.ExecLSBLK(), "blockdevices")
 	return filterVolumes(volumes, func(v *model2.Volume) bool {
-		path, err := partition.GetDevicePath(v.UUID)
-		if err != nil {
-			logger.Error("failed to corresponding device path by volume UUID", zap.Error(err), zap.String("uuid", v.UUID))
+		if !mountedOnADevice(devices, v) {
+			logger.Error("the volume is not mounted on its mount point", zap.Any("volume", v))
 			return false
 		}
-
-		par := command.ExecLSBLKByPath(path)
-		pttype := gjson.GetBytes(par, "blockdevices.0.pttype")
-		if pttype.String() != "gpt" {
-			mountPoint := gjson.GetBytes(par, "blockdevices.0.mountpoint")
-			if mountPoint.String() != v.MountPoint {
-				logger.Error("mount point does not match actual", zap.Any("volume", v), zap.String("actual mount point", mountPoint.String()))
-				return false
-			}
-			return true
-
-		}
-
-		partitions, err := partition.GetPartitions(path)
-		if err != nil {
-			logger.Error("failed to corresponding partition of volume", zap.Error(err), zap.String("path", path))
-			return false
-		}
-
-		if len(partitions) != 1 {
-			logger.Error("there should be exactly one partition corresponding to the volume", zap.String("path", path), zap.Int("partitions", len(partitions)))
-			return false
-		}
-
-		if partitions[0].LSBLKProperties["MOUNTPOINT"] != v.MountPoint {
-			logger.Error("mount point does not match actual", zap.Any("volume", v), zap.String("actual mount point", partitions[0].LSBLKProperties["MOUNTPOINT"]))
-			return false
-		}
-
 		return true
 	})
+}
+
+// mountedOnADevice looks at every device: the disks of a Btrfs filesystem share its UUID, and lsblk shows the mount on one of them only.
+func mountedOnADevice(devices gjson.Result, v *model2.Volume) bool {
+	for _, device := range devices.Array() {
+		if device.Get("uuid").String() == v.UUID && device.Get("mountpoint").String() == v.MountPoint || mountedOnADevice(device.Get("children"), v) {
+			return true
+		}
+	}
+	return false
 }
 
 func filterVolumes(volumes []*model2.Volume, filter func(*model2.Volume) bool) []*model2.Volume {

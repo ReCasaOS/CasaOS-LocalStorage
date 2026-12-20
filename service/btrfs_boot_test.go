@@ -27,6 +27,18 @@ func TestAMirrorMissingAMemberIsWaitedFor(t *testing.T) {
 	assert.Assert(t, !btrfsMissingMembers(one, map[string]btrfsMirror{}))
 }
 
+// Only a mirror that is whole and not mounted keeps its disks from being erased: it just has to be mounted.
+func TestTheDisksOfAnUnmountedMirrorAreKeptWhileItIsWhole(t *testing.T) {
+	btrfsStateIn(t)
+	assert.NilError(t, saveBtrfsState(ourState()))
+	b, c := mirrorMember("sdb", "sdb1", testUUID, ""), mirrorMember("sdc", "sdc1", testUUID, "")
+	assert.Assert(t, InUnmountedBtrfsMirror(b, []model.LSBLKModel{b, c}))
+	assert.Assert(t, !InUnmountedBtrfsMirror(b, []model.LSBLKModel{b}), "its other disk is gone")
+	mounted := mirrorMember("sdc", "sdc1", testUUID, "/media/Data")
+	assert.Assert(t, !InUnmountedBtrfsMirror(b, []model.LSBLKModel{b, mounted}), "it left the mirror")
+	assert.Assert(t, !InUnmountedBtrfsMirror(mirrorMember("sdd", "sdd1", "another", ""), []model.LSBLKModel{b, c}))
+}
+
 func TestTheBootWaitsForALateMirrorDisk(t *testing.T) {
 	one := []model.LSBLKModel{mirrorMember("sdb", "sdb1", testUUID, "")}
 	both := append(append([]model.LSBLKModel{}, one...), mirrorMember("sdc", "sdc1", testUUID, ""))
@@ -55,16 +67,17 @@ func mountFake(t *testing.T, plainErr error, show string) (*[]string, func(strin
 	t.Helper()
 	logger.LogInitConsoleOnly()
 	var mounts []string
-	savedDeg, savedOut := btrfsDegradedMount, btrfsOutput
-	btrfsDegradedMount = func(path, mountPoint string) error {
-		mounts = append(mounts, "degraded "+path+" "+mountPoint)
+	savedDeg, savedOut, savedWait := btrfsDegradedMount, btrfsOutput, btrfsWait
+	btrfsWait = func() { mounts = append(mounts, "wait") }
+	btrfsDegradedMount = func(path, mountPoint, options string) error {
+		mounts = append(mounts, options+" "+path+" "+mountPoint)
 		return nil
 	}
 	btrfsOutput = func(name string, args ...string) (string, error) {
 		mounts = append(mounts, strings.Join(append([]string{name}, args...), " "))
 		return show, nil
 	}
-	t.Cleanup(func() { btrfsDegradedMount, btrfsOutput = savedDeg, savedOut })
+	t.Cleanup(func() { btrfsDegradedMount, btrfsOutput, btrfsWait = savedDeg, savedOut, savedWait })
 	plain := func(path, mountPoint string) error {
 		mounts = append(mounts, "plain "+path+" "+mountPoint)
 		return plainErr
@@ -73,11 +86,36 @@ func mountFake(t *testing.T, plainErr error, show string) (*[]string, func(strin
 }
 
 func TestAMirrorMissingADiskMountsDegradedOnce(t *testing.T) {
+	btrfsStateIn(t)
+	assert.NilError(t, saveBtrfsState(ourState()))
 	mounts, plain := mountFake(t, errors.New("mount: /DATA/Data: fsconfig() failed: No such file or directory."), btrfsOut(t, "6.14", "show-degraded.txt"))
 	degraded, err := mountBtrfs("/dev/sdb1", "/DATA/Data", plain)
 	assert.NilError(t, err)
 	assert.Assert(t, degraded)
 	assert.DeepEqual(t, []string{"plain /dev/sdb1 /DATA/Data", "btrfs filesystem show --raw /dev/sdb1", "degraded /dev/sdb1 /DATA/Data"}, *mounts)
+}
+
+// Nobody resyncs a mirror made outside ReCasaOS: what would be written with a disk missing is not written.
+func TestAMirrorMadeElsewhereIsWaitedForThenReadOnly(t *testing.T) {
+	btrfsStateIn(t)
+	mounts, plain := mountFake(t, errors.New("mount: fsconfig() failed"), btrfsOut(t, "6.14", "show-degraded.txt"))
+	degraded, err := mountBtrfs("/dev/sdb1", "/DATA/Data", plain)
+	assert.NilError(t, err)
+	assert.Assert(t, degraded)
+	assert.Equal(t, "degraded,ro /dev/sdb1 /DATA/Data", (*mounts)[len(*mounts)-1])
+	assert.Equal(t, raidAssemblyTries, strings.Count(strings.Join(*mounts, "\n"), "wait"))
+
+	tries := 0
+	mounts, _ = mountFake(t, nil, btrfsOut(t, "6.14", "show-degraded.txt"))
+	degraded, err = mountBtrfs("/dev/sdb1", "/DATA/Data", func(_, _ string) error {
+		if tries++; tries < 3 {
+			return errors.New("mount: fsconfig() failed")
+		}
+		return nil
+	})
+	assert.NilError(t, err)
+	assert.Assert(t, !degraded, "its disk came late")
+	assert.Assert(t, !strings.Contains(strings.Join(*mounts, "\n"), "degraded"))
 }
 
 func TestAnotherMountFailureIsNotRetriedDegraded(t *testing.T) {

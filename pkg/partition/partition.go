@@ -16,15 +16,6 @@ type Partition struct {
 
 var ErrNoPartitionFound = errors.New("no partition found after partition creation")
 
-func GetDevicePath(uuid string) (string, error) {
-	out, err := command.ExecuteCommand("blkid", "--uuid", uuid)
-	if err != nil {
-		return "", err
-	}
-
-	return string(bytes.TrimSpace(out)), nil
-}
-
 // path - device path, e.g. /dev/sda
 func GetPartitions(path string) ([]Partition, error) {
 	var partitions []Partition
