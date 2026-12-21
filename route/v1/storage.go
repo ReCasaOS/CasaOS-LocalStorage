@@ -12,6 +12,7 @@ package v1
 import (
 	"cmp"
 	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"regexp"
@@ -482,8 +483,14 @@ func DeleteStorage(ctx echo.Context) error {
 		}
 		return ctx.JSON(status, model.Result{Success: common_err.SERVICE_ERROR, Message: err.Error()})
 	}
+	if diskInfo.MountPoint != mountPoint { // a list older than the box: what is there now is not what was asked to be removed
+		return ctx.JSON(http.StatusConflict, model.Result{Success: common_err.SERVICE_ERROR, Message: fmt.Sprintf("%s is not mounted on %s", path, mountPoint)})
+	}
 	if err := service.MyService.Disk().UmountPointAndRemoveDir(diskInfo); err != nil {
 		return ctx.JSON(http.StatusInternalServerError, model.Result{Success: common_err.REMOVE_MOUNT_POINT_ERROR, Message: err.Error()})
+	}
+	if err := service.MyService.Shares().DeleteShare(mountPoint); err != nil {
+		logger.Error("error when deleting share by mount point", zap.Error(err), zap.String("mount point", mountPoint))
 	}
 
 	// delete data
