@@ -257,7 +257,14 @@ func TestKeptDataComesBackAtBoot(t *testing.T) {
 			if disks == 2 { // its other disk, which lsblk shows unmounted, is removed while the filesystem stays mounted
 				run("mount", loops[0], point)
 				disk.RemoveLSBLKCache()
-				if err := disk.DeleteMountPointFromDB(loops[1], ""); err != nil {
+				other := loops[1] // the disk lsblk shows unmounted
+				if disk.GetDiskInfo(other).MountPoint != "" {
+					other = loops[0]
+				}
+				if err := disk.DeleteMountPointFromDB(other, ""); err != nil {
+					t.Fatal(err)
+				}
+				if err := disk.DeleteMountPointFromDB(other, point); err != nil { // the storage named, through that disk
 					t.Fatal(err)
 				}
 				if got := known(); got != point {

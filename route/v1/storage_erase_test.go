@@ -213,13 +213,16 @@ func TestKeepingADiskWithABtrfsOfSeveralDisks(t *testing.T) {
 	if add(); len(did) < 2 || did[1] != "record elsewhere on /media/Kept" {
 		t.Errorf("did %v, want it recorded where it was mounted", did)
 	}
+	if len(did) > 2 { // the record failed, and where it is mounted is not known: the folder asked for may be another storage's
+		t.Errorf("did %v, want nothing unmounted on trust", did)
+	}
 
 	// mounted elsewhere than asked, and shown on its other disk
 	shown := part("/dev/sdr1", "btrfs", "")
 	shown.UUID = "elsewhere"
 	useStubDisk(t, relocatingStubDisk{adoptStubDisk{eraseStubDisk{info: map[string]model1.LSBLKModel{"/dev/sdo": disk, "/dev/sdo1": disk.Children[0]}, did: &did}}, shown})
-	if add(); len(did) < 2 || did[1] != "record elsewhere on /media/Kept-moved" {
-		t.Errorf("did %v, want it recorded where it really is", did)
+	if add(); len(did) < 3 || did[1] != "record elsewhere on /media/Kept-moved" || did[2] != "unmount /dev/sdo1" {
+		t.Errorf("did %v, want it recorded where it really is, then unmounted when the record failed", did)
 	}
 	useStubDisk(t, adoptStubDisk{eraseStubDisk{info: map[string]model1.LSBLKModel{"/dev/sdo": disk, "/dev/sdo1": disk.Children[0]}, did: &did}})
 

@@ -502,7 +502,7 @@ func (d *diskService) DeleteMountPointFromDB(path, mountPoint string) error {
 	if f.MountPoint == "" && f.UUID == "" { // no condition at all: the first storage of the list would go
 		return nil
 	}
-	if f.MountPoint == "" && FilesystemMountPoint(f.UUID, d.LSBLK(false)) != "" { // a disk of a Btrfs filesystem still mounted through another one
+	if info.MountPoint == "" && FilesystemMountPoint(f.UUID, d.LSBLK(false)) != "" { // a disk of a Btrfs filesystem still mounted through another one, whatever folder was named
 		return nil
 	}
 

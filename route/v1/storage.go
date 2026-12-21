@@ -284,7 +284,8 @@ func mountStorage(blkChild model1.LSBLKModel, name string) bool {
 	if b.MountPoint == "" {
 		b.MountPoint = service.FilesystemMountPoint(b.UUID, service.MyService.Disk().LSBLK(false))
 	}
-	if b.MountPoint == "" {
+	seen := b.MountPoint != ""
+	if !seen {
 		b.MountPoint = mountPoint
 	}
 	m := model2.Volume{
@@ -294,8 +295,10 @@ func mountStorage(blkChild model1.LSBLKModel, name string) bool {
 	}
 
 	if err := service.MyService.Disk().SaveMountPointToDB(m); err != nil {
-		blkChild.MountPoint = b.MountPoint // where it is: the folder asked for may be another storage's
-		service.MyService.Disk().UmountPointAndRemoveDir(blkChild)
+		if seen { // never the folder asked for on trust: it may be another storage's
+			blkChild.MountPoint = b.MountPoint
+			service.MyService.Disk().UmountPointAndRemoveDir(blkChild)
+		}
 		return false
 	}
 
