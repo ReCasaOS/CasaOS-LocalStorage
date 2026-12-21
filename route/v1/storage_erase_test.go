@@ -186,6 +186,11 @@ type relocatingStubDisk struct {
 	other model1.LSBLKModel
 }
 
+func (s relocatingStubDisk) UmountPointAndRemoveDir(m model1.LSBLKModel) error {
+	*s.did = append(*s.did, "unmount "+m.Path, "from "+m.MountPoint)
+	return errStub
+}
+
 func (s relocatingStubDisk) LSBLK(bool) []model1.LSBLKModel {
 	other := s.other
 	if len(*s.did) > 0 {
@@ -221,7 +226,7 @@ func TestKeepingADiskWithABtrfsOfSeveralDisks(t *testing.T) {
 	shown := part("/dev/sdr1", "btrfs", "")
 	shown.UUID = "elsewhere"
 	useStubDisk(t, relocatingStubDisk{adoptStubDisk{eraseStubDisk{info: map[string]model1.LSBLKModel{"/dev/sdo": disk, "/dev/sdo1": disk.Children[0]}, did: &did}}, shown})
-	if add(); len(did) < 3 || did[1] != "record elsewhere on /media/Kept-moved" || did[2] != "unmount /dev/sdo1" {
+	if add(); len(did) < 4 || did[1] != "record elsewhere on /media/Kept-moved" || did[2] != "unmount /dev/sdo1" || did[3] != "from /media/Kept-moved" {
 		t.Errorf("did %v, want it recorded where it really is, then unmounted when the record failed", did)
 	}
 	useStubDisk(t, adoptStubDisk{eraseStubDisk{info: map[string]model1.LSBLKModel{"/dev/sdo": disk, "/dev/sdo1": disk.Children[0]}, did: &did}})

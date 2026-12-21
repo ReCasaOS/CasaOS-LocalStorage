@@ -175,7 +175,7 @@ func TestKeptDataComesBackAtBoot(t *testing.T) {
 		t.Fatal(err)
 	}
 	bin := t.TempDir()
-	fakeTool(t, bin, "lsblk", `case "$1" in -*) set -- $LOOPS "$@";; esac; "`+lsblk+`" --properties-by blkid "$@" | sed 's/"type": *"loop"/"type":"disk"/'`)
+	fakeTool(t, bin, "lsblk", `case "$1" in -*) [ -z "$LIST_FAILS" ] || exit 1; set -- $LOOPS "$@";; esac; "`+lsblk+`" --properties-by blkid "$@" | sed 's/"type": *"loop"/"type":"disk"/'`)
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 
 	for name, mkfs := range map[string][]string{
@@ -270,6 +270,14 @@ func TestKeptDataComesBackAtBoot(t *testing.T) {
 				if got := known(); got != point {
 					t.Errorf("a mounted Btrfs forgotten through its other disk: %q", got)
 				}
+				t.Setenv("LIST_FAILS", "1")
+				if err := disk.DeleteMountPointFromDB(other, point); err == nil {
+					t.Error("the disks could not be listed: its storage said to be forgotten")
+				}
+				t.Setenv("LIST_FAILS", "")
+				if got := known(); got != point {
+					t.Errorf("a mounted Btrfs forgotten while the disks could not be listed: %q", got)
+				}
 				run("umount", point)
 			}
 
@@ -281,6 +289,13 @@ func TestKeptDataComesBackAtBoot(t *testing.T) {
 			}
 			if err := disk.DeleteMountPointFromDB("/dev/not-there", "/media/Another"); err == nil {
 				t.Error("a device that cannot be read: its storage said to be forgotten")
+			}
+			blank := filepath.Join(work, "blank.img") // read, but with no filesystem: no UUID to match
+			run("truncate", "-s", "64M", blank)
+			blankLoop := run("losetup", "-f", "--show", blank)
+			t.Cleanup(func() { _ = exec.Command("losetup", "-d", blankLoop).Run() })
+			if err := disk.DeleteMountPointFromDB(blankLoop, "/media/Another"); err != nil {
+				t.Fatal(err)
 			}
 			if got := known(); got != "/media/Another" {
 				t.Errorf("removing the storage left %q", got)

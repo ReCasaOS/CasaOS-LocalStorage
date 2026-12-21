@@ -499,11 +499,17 @@ func (d *diskService) DeleteMountPointFromDB(path, mountPoint string) error {
 		return fmt.Errorf("%s could not be read, its storage is still known", path)
 	}
 	f := model2.Volume{MountPoint: mountPoint, UUID: info.UUID}
-	if f.MountPoint == "" && f.UUID == "" { // no condition at all: the first storage of the list would go
+	if f.UUID == "" { // every storage is recorded with its UUID: the mount point alone would match another storage's
 		return nil
 	}
-	if info.MountPoint == "" && FilesystemMountPoint(f.UUID, d.LSBLK(false)) != "" { // a disk of a Btrfs filesystem still mounted through another one, whatever folder was named
-		return nil
+	if info.MountPoint == "" {
+		list := d.LSBLK(false)
+		if len(list) == 0 { // unknown is not unmounted
+			return fmt.Errorf("the disks could not be read, the storage of %s is still known", path)
+		}
+		if FilesystemMountPoint(f.UUID, list) != "" { // a disk of a Btrfs filesystem still mounted through another one, whatever folder was named
+			return nil
+		}
 	}
 
 	var existingVolumes []model2.Volume
