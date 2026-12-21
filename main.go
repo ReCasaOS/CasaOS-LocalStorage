@@ -181,6 +181,11 @@ func main() {
 		logger.Error("crontab add func error", zap.Error(err))
 	}
 
+	// the folders udevil left in /DATA (or /media) of drives that are gone, the first time a minute after the start (CasaOS#389)
+	if _, err := crontab.AddFunc("@every 1m", service.CleanUdevilLeftovers); err != nil {
+		logger.Error("crontab add func error", zap.Error(err))
+	}
+
 	// keep restoring merges that could not come up at boot, e.g. because
 	// their source disks were not mounted yet
 	if strings.ToLower(config.ServerInfo.EnableMergerFS) == "true" {
