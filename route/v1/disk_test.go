@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/ReCasaOS/CasaOS-Common/external"
 	model1 "github.com/ReCasaOS/CasaOS-LocalStorage/model"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/service"
 	model2 "github.com/ReCasaOS/CasaOS-LocalStorage/service/model"
@@ -26,10 +27,14 @@ func (s stubDisk) SmartCTL(path string) model1.SmartctlA        { return s.smart
 
 type stubServices struct {
 	service.Services
-	disk service.DiskService
+	disk   service.DiskService
+	shares external.ShareService
+	notify service.NotifyServer
 }
 
-func (s stubServices) Disk() service.DiskService { return s.disk }
+func (s stubServices) Disk() service.DiskService     { return s.disk }
+func (s stubServices) Shares() external.ShareService { return s.shares }
+func (s stubServices) Notify() service.NotifyServer  { return s.notify }
 
 func TestGetDiskListSmartStatus(t *testing.T) {
 	qemu := model1.SmartctlA{ModelName: "QEMU HARDDISK"}
