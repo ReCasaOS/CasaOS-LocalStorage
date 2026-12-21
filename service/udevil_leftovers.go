@@ -19,8 +19,9 @@ import (
 // leaves the folder for good: devmon cleans only on the events of a drive it saw, and `udevil clean` is not safe to run
 // for it (it follows a link out of the media folder, deletes the mark inside a mounted drive, and strips the mark of a
 // folder it then cannot remove). So this removes, from the folders udevil mounts in, only a folder that is not a link,
-// holds the mark and nothing else, has nothing mounted on it, and was marked over a minute ago (udevil marks a folder
-// just before it mounts on it); the mark is a plain file, and the folder goes by rmdir, never anything recursive.
+// holds the mark and nothing else, has nothing mounted on it, was marked over a minute ago (udevil marks a folder
+// just before it mounts on it), and only while no udevil runs (it reuses an old folder as it finds it); the mark is a
+// plain file, and the folder goes by rmdir, never anything recursive.
 
 const (
 	udevilConfPath = "/etc/udevil/udevil.conf"
@@ -67,6 +68,19 @@ func udevilMediaDirs(conf string, users ...string) []string {
 	return nil
 }
 
+// udevilAtWork says whether a udevil runs: udevil mounts on an old folder as it finds it, without marking it again, so
+// an old mark does not tell that no mount is about to use it. Checked just before each removal; a var for the tests.
+// shortcut: a udevil that starts between this check and the rmdir can still lose its folder (that one mount fails); lock with devmon if it ever shows
+var udevilAtWork = func() bool {
+	comms, _ := filepath.Glob("/proc/[0-9]*/comm")
+	for _, comm := range comms {
+		if name, err := os.ReadFile(comm); err == nil && strings.TrimSpace(string(name)) == "udevil" {
+			return true
+		}
+	}
+	return false
+}
+
 func isMountPoint(path string) bool {
 	mounted, err := mountinfo.Mounted(path)
 	return mounted || err != nil // not sure: leave it
@@ -76,6 +90,7 @@ func isMountPoint(path string) bool {
 func removeUdevilLeftovers(dirs []string, markedBefore time.Time, mounted func(string) bool) (removed []string) {
 	for _, dir := range dirs {
 		// opened without following a link, and worked on through the descriptor: a folder swapped for a link meanwhile is not followed either
+		dir = filepath.Clean(dir) // "/DATA/" would follow a link at /DATA: O_NOFOLLOW is about the last name only
 		fd, err := unix.Open(dir, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0)
 		if err != nil {
 			continue // not there, or a link
@@ -106,7 +121,7 @@ func removeUdevilLeftover(parent int, path, name string, markedBefore time.Time,
 	if err := unix.Fstatat(fd, udevilMarker, &st, unix.AT_SYMLINK_NOFOLLOW); err != nil || st.Mode&unix.S_IFMT != unix.S_IFREG {
 		return false
 	}
-	if !time.Unix(st.Mtim.Unix()).Before(markedBefore) || mounted(path) {
+	if !time.Unix(st.Mtim.Unix()).Before(markedBefore) || mounted(path) || udevilAtWork() {
 		return false
 	}
 	if err := unix.Unlinkat(fd, udevilMarker, 0); err != nil {
@@ -114,10 +129,11 @@ func removeUdevilLeftover(parent int, path, name string, markedBefore time.Time,
 	}
 	if err := unix.Unlinkat(parent, name, unix.AT_REMOVEDIR); err != nil {
 		// something came in meanwhile: the mark goes back, so the folder is still known for udevil's
-		if mark, err := unix.Openat(fd, udevilMarker, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644); err == nil {
+		mark, markErr := unix.Openat(fd, udevilMarker, unix.O_WRONLY|unix.O_CREAT|unix.O_EXCL|unix.O_NOFOLLOW|unix.O_CLOEXEC, 0o644)
+		if markErr == nil {
 			unix.Close(mark)
 		}
-		logger.Info("left the folder of a drive, it is in use", zap.String("folder", path), zap.Error(err))
+		logger.Info("left the folder of a drive, it is in use", zap.String("folder", path), zap.Error(err), zap.NamedError("mark_put_back", markErr))
 		return false
 	}
 	return true

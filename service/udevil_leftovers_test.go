@@ -59,10 +59,12 @@ func TestRemoveUdevilLeftovers(t *testing.T) {
 	os.Mkdir(at("MARKDIR"), 0o755) // the mark is a folder
 	os.Mkdir(at("MARKDIR", udevilMarker), 0o755)
 	os.WriteFile(at("plain-file"), nil, 0o644)
-	linkedRoot := filepath.Join(t.TempDir(), "data-link") // the media folder itself is a link
-	os.Symlink(data, linkedRoot)
+	linked := t.TempDir() // a media folder that is a link, written with and without its last slash
+	mark(filepath.Join(linked, "OLD"), old)
+	linkedRoot := filepath.Join(t.TempDir(), "data-link")
+	os.Symlink(linked, linkedRoot)
 
-	removed := removeUdevilLeftovers([]string{data, at("devmon"), linkedRoot, at("missing")}, time.Now().Add(-time.Minute), func(string) bool { return false })
+	removed := removeUdevilLeftovers([]string{data, at("devmon"), linkedRoot, linkedRoot + "/", at("missing")}, time.Now().Add(-time.Minute), func(string) bool { return false })
 	slices.Sort(removed)
 	if want := []string{at("MEMTEST"), at("devmon", "CARD")}; !reflect.DeepEqual(removed, want) {
 		t.Fatalf("removed %v, want %v", removed, want)
@@ -75,7 +77,7 @@ func TestRemoveUdevilLeftovers(t *testing.T) {
 	for _, kept := range []string{
 		at("EXTRA", udevilMarker), at("EXTRA", "photo.jpg"), at("NOMARK"), at("FRESH", udevilMarker),
 		filepath.Join(outside, udevilMarker), at("LINK"), at("MARKLINK", udevilMarker), at("MARKDIR", udevilMarker),
-		at("plain-file"), at("devmon"),
+		at("plain-file"), at("devmon"), filepath.Join(linked, "OLD", udevilMarker),
 	} {
 		if _, err := os.Lstat(kept); err != nil {
 			t.Errorf("%s was touched: %v", kept, err)
@@ -89,6 +91,19 @@ func TestRemoveUdevilLeftovers(t *testing.T) {
 	}
 	if _, err := os.Lstat(at("MOUNTED", udevilMarker)); err != nil {
 		t.Fatalf("the mark of a mount point was removed: %v", err)
+	}
+
+	// while a udevil runs, it may be mounting on an old folder: nothing goes this time
+	atWork := udevilAtWork
+	t.Cleanup(func() { udevilAtWork = atWork })
+	udevilAtWork = func() bool { return true }
+	mark(at("REUSED"), old)
+	if got := removeUdevilLeftovers([]string{data}, time.Now().Add(-time.Minute), func(string) bool { return false }); len(got) != 0 {
+		t.Fatalf("removed while udevil runs: %v", got)
+	}
+	udevilAtWork = func() bool { return false }
+	if got := removeUdevilLeftovers([]string{data}, time.Now().Add(-time.Minute), func(string) bool { return false }); !slices.Contains(got, at("REUSED")) {
+		t.Fatalf("not removed once udevil is done: %v", got)
 	}
 }
 
