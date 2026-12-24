@@ -73,6 +73,7 @@ func GetDiskList(ctx echo.Context) error {
 					Name:      v.Name,
 					Size:      v.Size,
 					Format:    v.FsType,
+					Label:     v.Label,
 					Supported: service.IsFormatSupported(v),
 				}
 				childre = append(childre, t)

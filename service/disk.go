@@ -703,11 +703,13 @@ func (d *diskService) GetUSBDriveStatusList() []model.USBDriveStatus {
 		}
 
 		statusList = append(statusList, model.USBDriveStatus{
-			Model: v.Model,
-			Name:  v.Name,
-			Size:  v.Size,
-			Avail: stats.Avail,
-			Used:  stats.Used,
+			Model:  v.Model,
+			Serial: v.Serial,
+			Label:  v.UniqueLabel(),
+			Name:   v.Name,
+			Size:   v.Size,
+			Avail:  stats.Avail,
+			Used:   stats.Used,
 		})
 	}
 	return statusList
