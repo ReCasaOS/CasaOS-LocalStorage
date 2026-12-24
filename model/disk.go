@@ -91,6 +91,7 @@ type DiskChildren struct {
 	Name      string `json:"name"`
 	Size      uint64 `json:"size"`
 	Format    string `json:"format"`
+	Label     string `json:"label"` // lsblk LABEL, empty when the filesystem has none
 	Supported bool   `json:"supported"`
 }
 
@@ -98,6 +99,8 @@ type USBDriveStatus struct {
 	Name     string        `json:"name"`
 	Size     uint64        `json:"size"`
 	Model    string        `json:"model"`
+	Serial   string        `json:"serial"`
+	Label    string        `json:"label"` // the drive's one unambiguous volume label, else empty
 	Avail    uint64        `json:"avail"`
 	Used     uint64        `json:"used"`
 	Children []USBChildren `json:"children"`
