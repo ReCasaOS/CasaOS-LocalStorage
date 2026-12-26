@@ -11,6 +11,7 @@ import (
 	osexec "os/exec"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -492,22 +493,27 @@ func (d *diskService) UpdateMountPointInDB(m model2.Volume) error {
 }
 
 func (d *diskService) DeleteMountPointFromDB(path, mountPoint string) error {
-	partitions, err := partition.GetPartitions(path)
-	if err != nil {
-		logger.Error("error when getting partitions by path", zap.Error(err), zap.String("path", path))
-		return err
+	// asked of the device itself: partx, which reads partitions, refuses a disk that holds its filesystem without any, and the storage came back at the next boot
+	info := d.GetDiskInfo(path)
+	if info.Path == "" { // not read: the mount point alone could be the one of another storage
+		return fmt.Errorf("%s could not be read, its storage is still known", path)
 	}
-
-	if len(partitions) != 1 {
-		logger.Error("there should be only 1 partition returned", zap.Any("partitions", partitions))
+	f := model2.Volume{MountPoint: mountPoint, UUID: info.UUID}
+	if f.UUID == "" { // every storage is recorded with its UUID: the mount point alone would match another storage's
+		return nil
+	}
+	if info.MountPoint == "" {
+		list := d.LSBLK(false)
+		if len(list) == 0 { // unknown is not unmounted
+			return fmt.Errorf("the disks could not be read, the storage of %s is still known", path)
+		}
+		if FilesystemMountPoint(f.UUID, list) != "" { // a disk of a Btrfs filesystem still mounted through another one, whatever folder was named
+			return nil
+		}
 	}
 
 	var existingVolumes []model2.Volume
-	f := model2.Volume{MountPoint: mountPoint}
-	if len(partitions) > 0 {
-		f.UUID = partitions[0].LSBLKProperties[`UUID`]
-		logger.Info("trying to delete volume by path and mount point", zap.String("path", path), zap.String("mount point", mountPoint), zap.Any("uuid", partitions[0].LSBLKProperties[`UUID`]), zap.Any("partitons", partitions))
-	}
+	logger.Info("trying to delete volume by path and mount point", zap.String("path", path), zap.Any("volume", f))
 
 	result := d.db.Where(&f).Limit(1).Find(&existingVolumes)
 	logger.Info("result", zap.Any("result", result))
@@ -603,7 +609,7 @@ func (d *diskService) CheckSerialDiskMount() []string {
 			}
 		}
 
-		for _, blkChild := range currentDisk.Children {
+		for _, blkChild := range filesystemsOf(currentDisk) {
 			m, ok := mountPointMap[blkChild.UUID]
 			if !ok {
 				continue
@@ -649,22 +655,20 @@ func (d *diskService) CheckSerialDiskMount() []string {
 			}
 
 			// obtain the actual mount path (just in case)
-			partitions, err := partition.GetPartitions(blkChild.Path)
-			if err != nil {
-				logger.Error("error when getting partitions by path", zap.Error(err), zap.String("path", blkChild.Path))
+			actual := d.GetDiskInfo(blkChild.Path).MountPoint
+			if actual == "" {
+				// a storage that something else mounted first (fstab, the USB automount)
+				// is refused here and is there all the same: only one mounted nowhere counts
 				if mountErr != nil {
 					failed = append(failed, blkChild.Path+" on "+mountPoint+": "+mountErr.Error())
+					continue // its mount point stays known, for the next boot
 				}
-				continue
+				// lsblk shows a Btrfs filesystem of several disks on one of them only
+				if actual = FilesystemMountPoint(blkChild.UUID, d.LSBLK(false)); actual == "" {
+					actual = mountPoint
+				}
 			}
-
-			wanted := mountPoint
-			mountPoint = actualMountPoint(partitions, func() string { return d.GetDiskInfo(blkChild.Path).MountPoint })
-			// a storage that something else mounted first (fstab, the USB automount)
-			// is refused here and is there all the same: only one mounted nowhere counts
-			if mountErr != nil && mountPoint == "" {
-				failed = append(failed, blkChild.Path+" on "+wanted+": "+mountErr.Error())
-			}
+			mountPoint = actual
 
 			if mountPoint != m {
 				v := model2.Volume{
@@ -680,13 +684,12 @@ func (d *diskService) CheckSerialDiskMount() []string {
 	return failed
 }
 
-// actualMountPoint is where the first partition of a device is mounted. A device that holds its filesystem itself (a RAID array has no partition table) has no partition at
-// all, and indexing it panicked the unit that mounts the storages again at boot: the storages after it stayed unmounted. The device is then asked for its own mount point.
-func actualMountPoint(partitions []partition.Partition, ofDevice func() string) string {
-	if len(partitions) == 0 {
-		return ofDevice()
+// filesystemsOf is what a disk may hold storages on: its partitions, or the disk itself when it has none.
+func filesystemsOf(disk model.LSBLKModel) []model.LSBLKModel {
+	if len(disk.Children) == 0 {
+		return []model.LSBLKModel{disk}
 	}
-	return partitions[0].LSBLKProperties["MOUNTPOINT"]
+	return disk.Children
 }
 
 func (d *diskService) GetUSBDriveStatusList() []model.USBDriveStatus {
@@ -868,11 +871,19 @@ func IsDiskSupported(d model.LSBLKModel) bool {
 		strings.Contains(d.SubSystems, "block:scsi:pci") || d.Tran == "usb"
 }
 
+// IsFormatSupported says whether do_mount (local-storage-helper.sh) mounts the filesystem a device holds.
 func IsFormatSupported(d model.LSBLKModel) bool {
-	if d.FsType == "vfat" || d.FsType == "ext4" || d.FsType == "ext3" || d.FsType == "ext2" || d.FsType == "exfat" || d.FsType == "ntfs-3g" || d.FsType == "iso9660" {
+	switch d.FsType {
+	case "vfat", "ext4", "ext3", "ext2", "exfat", "ntfs", "ntfs-3g", "iso9660", "xfs", "btrfs":
 		return true
 	}
 	return false
+}
+
+// HoldsMountableFilesystem says whether a disk can become a storage with the files it has: it holds, on a partition or itself when it has none, a filesystem the box
+// mounts. The signature of an older filesystem may outlive it on a disk that was given partitions since.
+func HoldsMountableFilesystem(d model.LSBLKModel) bool {
+	return slices.ContainsFunc(filesystemsOf(d), IsFormatSupported)
 }
 
 // FilesystemStats contains the space reported by mounted filesystems below a
