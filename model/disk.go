@@ -82,6 +82,7 @@ type Drive struct {
 	DiskType       string         `json:"disk_type"`
 	NeedFormat     bool           `json:"need_format"`
 	Serial         string         `json:"serial"`
+	Label          string         `json:"label"` // the drive's one unambiguous volume label (UniqueLabel), else empty
 	Path           string         `json:"path"`
 	ChildrenNumber int            `json:"children_number"`
 	Children       []DiskChildren `json:"children"`
