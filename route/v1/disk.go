@@ -86,6 +86,7 @@ func GetDiskList(ctx echo.Context) error {
 
 		disk := model1.Drive{
 			Serial:         currentDisk.Serial,
+			Label:          currentDisk.UniqueLabel(),
 			Name:           currentDisk.Name,
 			Size:           currentDisk.Size,
 			Path:           currentDisk.Path,

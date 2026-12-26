@@ -111,3 +111,30 @@ func TestGetDiskListTakesTheKernelsNVMeTemperature(t *testing.T) {
 
 // the fixtures name devices (/dev/sda…) that the machine running the tests may have, and hold
 func init() { service.DeviceBusy = func(string) bool { return false } }
+
+// A filesystem on the whole drive has no partition to carry the label: the drive itself says it (CasaOS#354).
+func TestGetDiskListSendsTheDrivesVolumeLabel(t *testing.T) {
+	service.MyService = stubServices{disk: stubDisk{
+		blk: []model1.LSBLKModel{
+			{Name: "sdb", Path: "/dev/sdb", Tran: "usb", FsType: "ntfs", Label: "Samsung"},
+			{Name: "sdc", Path: "/dev/sdc", Tran: "usb", Children: []model1.LSBLKModel{{Name: "sdc1", Path: "/dev/sdc1", Label: "Photos"}, {Name: "sdc2", Path: "/dev/sdc2", Label: "Backup"}}},
+		},
+	}}
+	t.Cleanup(func() { service.MyService = nil })
+
+	rec := httptest.NewRecorder()
+	if err := GetDiskList(echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/v1/disks", nil), rec)); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Data struct {
+			Disks []model1.Drive `json:"disks"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if d := body.Data.Disks; len(d) != 2 || d[0].Label != "Samsung" || d[1].Label != "" {
+		t.Fatalf("labels: %s", rec.Body.String())
+	}
+}
