@@ -25,6 +25,19 @@ const (
 	smartctlExitDiskFailing      = 1 << 3
 )
 
+// What the registers of an eMMC say, see EMMCHealth.
+const (
+	EMMCPreEOLUrgent     = 3  // over 90% of the reserved blocks consumed
+	EMMCLifeTimeExceeded = 11 // past the estimated life time
+)
+
+// EMMCHealth is the wear an eMMC reports, in the steps of the eMMC standard (JESD84-B51), 0 being
+// not defined.
+type EMMCHealth struct {
+	PreEOL   int64 // reserved blocks: 1 normal, 2 warning (80% consumed), 3 urgent (90% consumed)
+	LifeTime int64 // the worse of its two estimates: 1 is 0-10% used, 2 is 10-20%, ... 11 is past it
+}
+
 type SmartStatus struct {
 	Passed bool `json:"passed"`
 }
@@ -112,6 +125,7 @@ type SmartctlA struct {
 		PercentageUsed          int64 `json:"percentage_used"` // of the rated write life, may pass 100
 		MediaErrors             int64 `json:"media_errors"`
 	} `json:"nvme_smart_health_information_log"`
+	EMMC *EMMCHealth `json:"-"` // read from the kernel, smartctl has no eMMC support; nil for another disk
 }
 
 // HealthState tells apart what SmartHealth calls unavailable: a disk asleep, a disk with no SMART
@@ -120,6 +134,8 @@ func (m SmartctlA) HealthState() string {
 	switch {
 	case m.SmartHealth() == SmartHealthFailed:
 		return HealthFailed
+	case m.EMMC != nil:
+		return HealthOK
 	case m.standby():
 		return HealthAsleep
 	case m.Smartctl.ExitStatus&smartctlExitDeviceOpenFailed != 0, m.Smartctl.Argv == nil:
@@ -164,8 +180,16 @@ func (m SmartctlA) MediaErrors() *int64 {
 
 // SmartHealth reduces a smartctl report to "passed", "failed" or "unavailable".
 // Virtual disks (QEMU, Hyper-V) return no smart_status object at all, which
-// must not be read as a failure.
+// must not be read as a failure. An eMMC has no SMART: it fails when its reserved
+// blocks run out. Past its estimated life time it is worn, not failed, as an NVMe
+// disk over 100% used.
 func (m SmartctlA) SmartHealth() string {
+	if m.EMMC != nil {
+		if m.EMMC.PreEOL >= EMMCPreEOLUrgent {
+			return SmartHealthFailed
+		}
+		return SmartHealthPassed
+	}
 	if (m.SmartStatus != nil && !m.SmartStatus.Passed) || m.Smartctl.ExitStatus&smartctlExitDiskFailing != 0 {
 		return SmartHealthFailed
 	}

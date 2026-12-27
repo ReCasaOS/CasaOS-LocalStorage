@@ -52,3 +52,32 @@ func TestTheHealthOfEachDiskIsReadAfresh(t *testing.T) {
 		t.Errorf("an ATA disk has no NVMe log: %+v", sda)
 	}
 }
+
+func TestAnEMMCsWearIsInItsOwnFields(t *testing.T) {
+	saved, savedVirtual := smartFresh, virtualDisk
+	t.Cleanup(func() { smartFresh, virtualDisk = saved, savedVirtual })
+	virtualDisk = func(string) bool { return false }
+	wear := map[string]*model1.EMMCHealth{
+		"/dev/mmcblk0": {PreEOL: 1, LifeTime: 2},
+		"/dev/mmcblk1": {PreEOL: 3}, // life time not told
+	}
+	smartFresh = func(path string) model1.SmartctlA { return model1.SmartctlA{EMMC: wear[path]} }
+
+	got := disksHealth([]model1.LSBLKModel{
+		{Name: "mmcblk0", Path: "/dev/mmcblk0", Type: "disk"},
+		{Name: "mmcblk1", Path: "/dev/mmcblk1", Type: "disk"},
+		{Name: "sda", Path: "/dev/sda", Type: "disk"},
+	})
+	if len(got) != 3 {
+		t.Fatalf("answered %+v", got)
+	}
+	if e := got[0]; e.State != model1.HealthOK || e.EMMCPreEOL == nil || *e.EMMCPreEOL != 1 || e.EMMCLifeTime == nil || *e.EMMCLifeTime != 2 || e.PercentageUsed != nil || e.AvailableSpare != nil {
+		t.Errorf("mmcblk0 = %+v", e)
+	}
+	if e := got[1]; e.State != model1.HealthFailed || e.EMMCPreEOL == nil || *e.EMMCPreEOL != 3 || e.EMMCLifeTime != nil {
+		t.Errorf("mmcblk1 = %+v", e)
+	}
+	if e := got[2]; e.EMMCPreEOL != nil || e.EMMCLifeTime != nil {
+		t.Errorf("sda = %+v", e)
+	}
+}

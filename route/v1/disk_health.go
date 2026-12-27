@@ -18,7 +18,7 @@ var (
 
 // GetDisksHealth answers every disk's SMART read now, for the core's alerts (CasaOS#278): the
 // temperature, the state (ok, failed, asleep, no_smart, unreadable), the counters that tell a disk
-// wearing out and an NVMe disk's own health log. A disk asleep is not woken.
+// wearing out, an NVMe disk's own health log and an eMMC's wear. A disk asleep is not woken.
 //
 // @Summary disks' SMART health, read now
 // @Produce application/json
@@ -68,6 +68,12 @@ func disksHealth(blocks []model1.LSBLKModel) []model1.DiskHealth {
 		if l := m.NvmeSmartHealthInformationLog; l != nil {
 			health.CriticalWarning, health.PercentageUsed = &l.CriticalWarning, &l.PercentageUsed
 			health.AvailableSpare, health.AvailableSpareThreshold = &l.AvailableSpare, &l.AvailableSpareThreshold
+		}
+		if e := m.EMMC; e != nil {
+			health.EMMCPreEOL = &e.PreEOL
+			if e.LifeTime != 0 {
+				health.EMMCLifeTime = &e.LifeTime
+			}
 		}
 		out = append(out, health)
 	}

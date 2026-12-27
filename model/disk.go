@@ -70,6 +70,9 @@ type DiskHealth struct {
 	AvailableSpare          *int64 `json:"available_spare"`
 	AvailableSpareThreshold *int64 `json:"available_spare_threshold"`
 	PercentageUsed          *int64 `json:"percentage_used"`
+	// an eMMC's own steps (see EMMCHealth), null for another disk or one that does not tell
+	EMMCPreEOL   *int64 `json:"emmc_pre_eol"`
+	EMMCLifeTime *int64 `json:"emmc_life_time"`
 }
 
 type Drive struct {
