@@ -122,10 +122,7 @@ func (d *diskService) UmountUSB(path string) error {
 // replaces SmartCTL's; one of a disk asleep or that did not answer leaves the dashboard's as it was.
 // The caller runs it inside SpindownQuiet.
 func (d *diskService) SmartFresh(path string) model.SmartctlA {
-	var m model.SmartctlA
-	if buf := smartctlOf(path); buf != nil {
-		_ = json2.Unmarshal(buf, &m)
-	}
+	m, _ := healthOf(path)
 	if state := m.HealthState(); state == model.HealthOK || state == model.HealthFailed {
 		Cache.Set("system_smart_"+path, m, smartKeep(m))
 	}
@@ -143,6 +140,21 @@ func smartctlOf(path string) []byte {
 	return smartctlRun(path)
 }
 
+// healthOf is what a disk says of its health: smartctl's report, or the kernel's registers for an
+// eMMC. False when there is no answer at all.
+func healthOf(path string) (model.SmartctlA, bool) {
+	var m model.SmartctlA
+	if m.EMMC = EMMCHealth(filepath.Base(path)); m.EMMC != nil {
+		return m, true
+	}
+	buf := smartctlOf(path)
+	if buf == nil {
+		return m, false
+	}
+	_ = json2.Unmarshal(buf, &m)
+	return m, true
+}
+
 // smartKeep is how long a SMART read is kept: a day, so that a disk that sleeps is left alone. Ten
 // minutes for a disk asleep or that did not answer, and for an NVMe disk: it has no platters to
 // leave asleep, and on a kernel that gives no temperature the dashboard's would be a day old.
@@ -153,15 +165,13 @@ func smartKeep(m model.SmartctlA) time.Duration {
 	return time.Hour * 24
 }
 
-// readSmart runs smartctl and caches what it said under key, as long as smartKeep says.
+// readSmart reads a disk's health and caches it under key, as long as smartKeep says.
 func (d *diskService) readSmart(key, path string) model.SmartctlA {
-	var m model.SmartctlA
-	buf := smartctlOf(path)
-	if buf == nil {
+	m, answered := healthOf(path)
+	if !answered {
 		Cache.Set(key, m, time.Minute*10)
 		return m
 	}
-	_ = json2.Unmarshal(buf, &m)
 	if !reflect.DeepEqual(m, model.SmartctlA{}) {
 		Cache.Set(key, m, smartKeep(m))
 	}
