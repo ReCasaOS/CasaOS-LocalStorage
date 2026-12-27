@@ -20,15 +20,16 @@ import (
 // Seams for the tests.
 var (
 	// btrfsDegradedMount mounts a mirror that lacks a disk.
-	btrfsDegradedMount = func(path, mountPoint string) error {
+	btrfsDegradedMount = func(path, mountPoint, options string) error {
 		if err := file.IsNotExistMkDir(mountPoint); err != nil {
 			return err
 		}
-		if out, err := command.ExecuteCommand("mount", "-t", "btrfs", "-o", "degraded", path, mountPoint); err != nil {
+		if out, err := command.ExecuteCommand("mount", "-t", "btrfs", "-o", options, path, mountPoint); err != nil {
 			return fmt.Errorf("%w: %s", err, strings.TrimSpace(string(out)))
 		}
 		return nil
 	}
+	btrfsWait = func() { time.Sleep(time.Second) }
 )
 
 // btrfsMissingMembers says whether a mirror ReCasaOS made has fewer partitions in list than it has disks.
@@ -69,6 +70,7 @@ func (d *diskService) awaitBtrfsMirrors(disks []model.LSBLKModel) []model.LSBLKM
 }
 
 // mountBtrfs mounts a Btrfs storage with plain; when that fails because the filesystem misses a disk, once more with -o degraded. It says whether it is degraded.
+// One made outside ReCasaOS is not waited for at boot (awaitBtrfsMirrors) and nobody resyncs it: its disk is waited for here, then it is mounted read-only.
 func mountBtrfs(path, mountPoint string, plain func(path, mountPoint string) error) (bool, error) {
 	err := plain(path, mountPoint)
 	if err == nil {
@@ -79,8 +81,19 @@ func mountBtrfs(path, mountPoint string, plain func(path, mountPoint string) err
 	if len(fs) != 1 || fs[0].Missing == 0 {
 		return false, err
 	}
-	logger.Error("a Btrfs mirror misses a disk: it is mounted degraded", zap.String("path", path), zap.String("mount point", mountPoint), zap.Int("missing", fs[0].Missing))
-	if derr := btrfsDegradedMount(path, mountPoint); derr != nil {
+	options := "degraded"
+	if !InBtrfsMirror(fs[0].UUID) {
+		options = "degraded,ro"
+		for tries := raidAssemblyTries; tries > 0; tries-- {
+			btrfsWait()
+			_, _ = btrfsOutput("btrfs", "device", "scan")
+			if plain(path, mountPoint) == nil {
+				return false, nil
+			}
+		}
+	}
+	logger.Error("a Btrfs mirror misses a disk: it is mounted degraded", zap.String("path", path), zap.String("mount point", mountPoint), zap.Int("missing", fs[0].Missing), zap.String("options", options))
+	if derr := btrfsDegradedMount(path, mountPoint, options); derr != nil {
 		return false, fmt.Errorf("%v; and degraded: %w", err, derr)
 	}
 	// remembered, for the boot where the disk is back and the mount is plain again

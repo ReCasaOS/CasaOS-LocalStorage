@@ -105,7 +105,7 @@ do_mount() {
   vfat)
     mount -t vfat -o rw,relatime,users,gid=100,umask=000,shortname=mixed,utf8=1,flush "${DEVICE}" "${MOUNT_POINT}"
     ;;
-  ext[2-4])
+  ext[2-4] | xfs | btrfs)
     mount -o noatime "${DEVICE}" "${MOUNT_POINT}"
     ;;
   exfat)

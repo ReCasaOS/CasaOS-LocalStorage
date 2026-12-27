@@ -1,7 +1,9 @@
 package v1
 
 import (
+	"encoding/json"
 	"errors"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +14,8 @@ import (
 	"github.com/ReCasaOS/CasaOS-Common/utils/logger"
 	model1 "github.com/ReCasaOS/CasaOS-LocalStorage/model"
 	"github.com/ReCasaOS/CasaOS-LocalStorage/pkg/config"
+	"github.com/ReCasaOS/CasaOS-LocalStorage/service"
+	model2 "github.com/ReCasaOS/CasaOS-LocalStorage/service/model"
 	"github.com/labstack/echo/v4"
 )
 
@@ -150,6 +154,150 @@ func TestAddingAStorageDoesNotEraseADiskThatIsNotFree(t *testing.T) {
 	}
 	if code, body, did := erase(t, PostAddStorage, http.MethodPost, `{"path":"sde","name":"Storage","format":false}`); code != http.StatusBadRequest || len(did) != 0 {
 		t.Errorf("mounting a name that is not a device: %d %s, after %v; want 400", code, body, did)
+	}
+}
+
+// A disk kept as it is: the partitions that hold no files are left alone, they are no failure beside the one that mounts.
+func TestKeepingADiskMountsOnlyWhatHoldsFiles(t *testing.T) {
+	eraseBox["/dev/sdj"] = wholeDisk("/dev/sdj", "", part("/dev/sdj1", "", ""), part("/dev/sdj2", "ntfs", ""), part("/dev/sdj3", "swap", ""))
+	t.Cleanup(func() { delete(eraseBox, "/dev/sdj") })
+	_, _, did := erase(t, PostAddStorage, http.MethodPost, `{"path":"/dev/sdj","name":"Storage","format":false}`)
+	if len(did) != 1 || did[0] != "mount /dev/sdj2" {
+		t.Errorf("did %v, want only /dev/sdj2 mounted", did)
+	}
+}
+
+// adoptStubDisk mounts, and shows the mount on no disk, as lsblk does for the second disk of a Btrfs filesystem.
+type adoptStubDisk struct{ eraseStubDisk }
+
+func (s adoptStubDisk) MountDisk(path, _ string) (string, error) {
+	*s.did = append(*s.did, "mount "+path)
+	return "", nil
+}
+
+func (s adoptStubDisk) SaveMountPointToDB(m model2.Volume) error {
+	*s.did = append(*s.did, "record "+m.UUID+" on "+m.MountPoint)
+	return errStub
+}
+
+// relocatingStubDisk mounts on another folder than the one asked, as the helper does when that one is taken.
+type relocatingStubDisk struct {
+	adoptStubDisk
+	other model1.LSBLKModel
+}
+
+func (s relocatingStubDisk) UmountPointAndRemoveDir(m model1.LSBLKModel) error {
+	*s.did = append(*s.did, "unmount "+m.Path, "from "+m.MountPoint)
+	return errStub
+}
+
+func (s relocatingStubDisk) LSBLK(bool) []model1.LSBLKModel {
+	other := s.other
+	if len(*s.did) > 0 {
+		other.MountPoint = "/media/Kept-moved"
+	}
+	return []model1.LSBLKModel{other}
+}
+
+func TestKeepingADiskWithABtrfsOfSeveralDisks(t *testing.T) {
+	logger.LogInitConsoleOnly()
+	disk := wholeDisk("/dev/sdo", "", part("/dev/sdo1", "btrfs", ""))
+	disk.Children[0].UUID = "elsewhere"
+	did := []string{}
+	useStubDisk(t, adoptStubDisk{eraseStubDisk{info: map[string]model1.LSBLKModel{"/dev/sdo": disk, "/dev/sdo1": disk.Children[0]}, did: &did}})
+	add := func() string {
+		did = did[:0]
+		request := httptest.NewRequest(http.MethodPost, "/v1/storage", strings.NewReader(`{"path":"/dev/sdo","name":"Kept","format":false}`))
+		request.Header.Set(echo.HeaderContentType, echo.MIMEApplicationJSON)
+		rec := httptest.NewRecorder()
+		if err := PostAddStorage(echo.New().NewContext(request, rec)); err != nil {
+			t.Fatal(err)
+		}
+		return rec.Body.String()
+	}
+	if add(); len(did) < 2 || did[1] != "record elsewhere on /media/Kept" {
+		t.Errorf("did %v, want it recorded where it was mounted", did)
+	}
+	if len(did) > 2 { // the record failed, and where it is mounted is not known: the folder asked for may be another storage's
+		t.Errorf("did %v, want nothing unmounted on trust", did)
+	}
+
+	// mounted elsewhere than asked, and shown on its other disk
+	shown := part("/dev/sdr1", "btrfs", "")
+	shown.UUID = "elsewhere"
+	useStubDisk(t, relocatingStubDisk{adoptStubDisk{eraseStubDisk{info: map[string]model1.LSBLKModel{"/dev/sdo": disk, "/dev/sdo1": disk.Children[0]}, did: &did}}, shown})
+	if add(); len(did) < 4 || did[1] != "record elsewhere on /media/Kept-moved" || did[2] != "unmount /dev/sdo1" || did[3] != "from /media/Kept-moved" {
+		t.Errorf("did %v, want it recorded where it really is, then unmounted when the record failed", did)
+	}
+	useStubDisk(t, adoptStubDisk{eraseStubDisk{info: map[string]model1.LSBLKModel{"/dev/sdo": disk, "/dev/sdo1": disk.Children[0]}, did: &did}})
+
+	was := service.DeviceBusy
+	service.DeviceBusy = func(path string) bool { return path == "/dev/sdo1" }
+	t.Cleanup(func() { service.DeviceBusy = was })
+	if body := add(); len(did) != 0 || !strings.Contains(body, "/dev/sdo1") {
+		t.Errorf("already a storage through its other disk: %s, after %v; want it refused", body, did)
+	}
+
+	// a disk that came back to a mirror mounted without it: the kernel does not hold it
+	service.DeviceBusy = func(string) bool { return false }
+	other := part("/dev/sdb1", "btrfs", "/media/Data")
+	other.UUID = "elsewhere"
+	useStubDisk(t, adoptStubDisk{eraseStubDisk{stubDisk: stubDisk{blk: []model1.LSBLKModel{wholeDisk("/dev/sdb", "", other), disk}}, info: map[string]model1.LSBLKModel{"/dev/sdo": disk}, did: &did}})
+	if body := add(); len(did) != 0 || !strings.Contains(body, "/dev/sdo1") {
+		t.Errorf("back in a mirror that is mounted: %s, after %v; want it refused", body, did)
+	}
+}
+
+// The name the person gave goes to the files, not to the partition a computer starts from.
+func TestKeepingADiskMountsTheBiggestPartitionFirst(t *testing.T) {
+	efi, files := part("/dev/sdp1", "vfat", ""), part("/dev/sdp2", "ntfs", "")
+	efi.Size, files.Size = 100, 100000
+	eraseBox["/dev/sdp"] = wholeDisk("/dev/sdp", "", efi, files)
+	t.Cleanup(func() { delete(eraseBox, "/dev/sdp") })
+	if _, _, did := erase(t, PostAddStorage, http.MethodPost, `{"path":"/dev/sdp","name":"Storage","format":false}`); len(did) == 0 || did[0] != "mount /dev/sdp2" {
+		t.Errorf("did %v, want /dev/sdp2 first", did)
+	}
+}
+
+// A mirror of ours that is not mounted is deleted whole: its disks look free.
+func TestADiskOfAnUnmountedMirrorIsNotErasedAlone(t *testing.T) {
+	member := part("/dev/sdq1", "btrfs", "")
+	member.UUID = eraseMirror
+	eraseBox["/dev/sdq"] = wholeDisk("/dev/sdq", "", member)
+	t.Cleanup(func() { delete(eraseBox, "/dev/sdq") })
+	if code, body, did := erase(t, PostAddStorage, http.MethodPost, `{"path":"/dev/sdq","name":"Storage","format":true}`); code != http.StatusConflict || len(did) != 0 {
+		t.Errorf("%d %s, after %v; want 409 and nothing done", code, body, did)
+	}
+}
+
+// The dashboard offers to keep the files only where there are some it can mount.
+func TestTheFreeDisksSayWhetherTheyHaveToBeFormatted(t *testing.T) {
+	free := func(path, fsType string, children ...model1.LSBLKModel) model1.LSBLKModel {
+		d := wholeDisk(path, fsType, children...)
+		d.Tran = "sata"
+		return d
+	}
+	useStubDisk(t, stubDisk{blk: []model1.LSBLKModel{
+		free("/dev/sdk", ""), free("/dev/sdl", "xfs"), free("/dev/sdm", "", part("/dev/sdm1", "btrfs", "")), free("/dev/sdn", "", part("/dev/sdn1", "ufs", "")),
+	}})
+	rec := httptest.NewRecorder()
+	if err := GetDiskList(echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/v1/disks", nil), rec)); err != nil {
+		t.Fatal(err)
+	}
+	var body struct {
+		Data struct {
+			Avail []model1.Drive `json:"avail"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, d := range body.Data.Avail {
+		got[d.Name] = d.NeedFormat
+	}
+	if want := map[string]bool{"sdk": true, "sdl": false, "sdm": false, "sdn": true}; !maps.Equal(got, want) {
+		t.Errorf("need_format: %v, want %v", got, want)
 	}
 }
 

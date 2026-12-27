@@ -137,7 +137,7 @@ func GetDiskList(ctx echo.Context) error {
 		// whose partitions were RAID members, or held a volume group, was offered
 		// for formatting.
 		if !service.DiskInUse(currentDisk) {
-			disk.NeedFormat = false
+			disk.NeedFormat = !service.HoldsMountableFilesystem(currentDisk)
 			avail = append(avail, disk)
 		}
 
